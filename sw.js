@@ -4,10 +4,11 @@
    Nas próximas, abre na hora pelo que está guardado.
 
    IMPORTANTE: quando lançar uma atualização do app, mude o
-   número da VERSAO abaixo (v4 → v5) e também VERSAO_DO_APP no
-   app.js. O app mostra "Nova versão disponível — Atualizar".
+   número da VERSAO abaixo (v5 → v6), o VERSAO_DO_APP no
+   app.js e o ?v= do style.css e app.js no index.html.
+   O app mostra "Nova versão disponível — Atualizar".
    ========================================================= */
-const VERSAO = 'meus-estudos-v4';
+const VERSAO = 'meus-estudos-v5';
 
 const ARQUIVOS_DO_APP = [
   './',
