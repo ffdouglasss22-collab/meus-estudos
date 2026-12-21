@@ -70,7 +70,7 @@ function criarDadosVazios() {
   return {
     materias: [], // { id, nome, emoji, cor, metaSemanalHoras, topicos: [{ id, nome, etapas: { teoria, revisao, questoes }, feito, feitoEm }] }
     sessoes: [],  // { id, materiaId, minutos, data: 'AAAA-MM-DD', criadaEm, origem: 'cronometro' | 'manual', tipo, paginas }
-    tarefas: [],  // { id, titulo, tipo, materiaId, prazo: 'AAAA-MM-DD', concluida, concluidaEm, moduloId (revisões), anotacoes: [{ id, data, conteudo, pagina, texto, criadaEm }] }
+    tarefas: [],  // { id, titulo, tipo, materiaId, prazo: 'AAAA-MM-DD', concluida, concluidaEm, anotacoes: [{ id, data, conteudo, pagina, texto, criadaEm }] }
     modulos: [],  // { id, nome, materiaId, concluidoEm: 'AAAA-MM-DD', revisoesFeitas: ['AAAA-MM-DD', ...] }
     questoes: [], // { id, materiaId, moduloId (ou ''), data: 'AAAA-MM-DD', feitas, acertos }  (erros = feitas - acertos)
     metaSemanalTotalHoras: 0, // quantas horas quer estudar na semana (0 = usa a soma das matérias)
@@ -783,7 +783,7 @@ async function instalarApp() {
    Quando sai uma versão nova, o service worker baixa ela em segundo plano e
    o app mostra "Nova versão disponível — Atualizar". Ao tocar, troca na hora.
    IMPORTANTE: ao lançar uma versão, aumente este número, a VERSAO do sw.js e o ?v= no index.html. */
-const VERSAO_DO_APP = 8;
+const VERSAO_DO_APP = 7;
 let registroDoServiceWorker = null;
 let atualizacaoPronta = false;
 let pediuParaAtualizar = false;
@@ -1809,14 +1809,6 @@ function salvarTarefa(evento) {
     concluidaEm: tarefaEmEdicao ? dataDeConclusao(tarefaEmEdicao, formulario.concluidaEm.value) : null,
     anotacoes: tarefaEmEdicao ? (tarefaEmEdicao.anotacoes || []) : [],
   };
-  if (tarefaEmEdicao && tarefaEmEdicao.moduloId) tarefa.moduloId = tarefaEmEdicao.moduloId;
-  // Mudou a data em que terminou? As revisões acompanham, se ainda não começou a revisar
-  const modulo = moduloDaTarefa(tarefa);
-  if (modulo && tarefa.concluidaEm && moduloSemUso(modulo)) {
-    modulo.concluidoEm = dataParaTexto(new Date(tarefa.concluidaEm));
-    modulo.nome = tarefa.titulo;
-    modulo.materiaId = tarefa.materiaId;
-  }
   if (tarefaEmEdicao) {
     dados.tarefas[dados.tarefas.findIndex(t => t.id === tarefa.id)] = tarefa;
   } else {
@@ -1837,55 +1829,14 @@ async function excluirTarefa() {
   mostrarAviso('Excluído');
 }
 
-// Tarefa concluída vai direto para as revisões espaçadas (1, 7, 15, 30 dias...)
-function moduloDaTarefa(tarefa) {
-  return tarefa.moduloId ? dados.modulos.find(m => m.id === tarefa.moduloId) || null : null;
-}
-
-// O módulo ainda não foi usado: nenhuma revisão feita e nenhuma questão registrada nele
-function moduloSemUso(modulo) {
-  return !modulo.revisoesFeitas.length && !dados.questoes.some(q => q.moduloId === modulo.id);
-}
-
-function mandarTarefaParaRevisao(tarefa) {
-  if (moduloDaTarefa(tarefa)) return false;
-  const modulo = {
-    id: criarId() + 'r',
-    nome: tarefa.titulo,
-    materiaId: tarefa.materiaId,
-    concluidoEm: dataParaTexto(new Date(tarefa.concluidaEm || Date.now())),
-    revisoesFeitas: [],
-    tarefaId: tarefa.id,
-  };
-  dados.modulos.push(modulo);
-  tarefa.moduloId = modulo.id;
-  return true;
-}
-
-// Desmarcou a tarefa: tira das revisões, se ainda não começou a revisar
-function tirarTarefaDaRevisao(tarefa) {
-  const modulo = moduloDaTarefa(tarefa);
-  if (!modulo || !moduloSemUso(modulo)) return false;
-  dados.modulos = dados.modulos.filter(m => m.id !== modulo.id);
-  delete tarefa.moduloId;
-  return true;
-}
-
 function marcarTarefa(id) {
   const tarefa = dados.tarefas.find(t => t.id === id);
   if (!tarefa) return;
   tarefa.concluida = !tarefa.concluida;
   tarefa.concluidaEm = tarefa.concluida ? Date.now() : null;
-  let mensagem;
-  if (tarefa.concluida) {
-    mensagem = mandarTarefaParaRevisao(tarefa) ? 'Concluída! Revisões agendadas em 1, 7, 15 e 30 dias' : 'Concluída! Mandou bem';
-  } else {
-    mensagem = tirarTarefaDaRevisao(tarefa) || !moduloDaTarefa(tarefa)
-      ? 'Voltou para pendentes' : 'Voltou para pendentes (as revisões já feitas continuam em Revisões)';
-  }
   salvarDados();
   atualizarTudo();
-  mostrarAviso(mensagem);
+  mostrarAviso(tarefa.concluida ? 'Concluída! Mandou bem' : 'Voltou para pendentes');
 }
 
 /* ---------- 7.2.1 Anotações da tarefa ("onde eu parei") ---------- */
@@ -2022,7 +1973,6 @@ function salvarModulo(evento) {
     concluidoEm: formulario.concluidoEm.value,
     revisoesFeitas: moduloEmEdicao ? moduloEmEdicao.revisoesFeitas : [],
   };
-  if (moduloEmEdicao && moduloEmEdicao.tarefaId) modulo.tarefaId = moduloEmEdicao.tarefaId;
   if (moduloEmEdicao) {
     dados.modulos[dados.modulos.findIndex(m => m.id === modulo.id)] = modulo;
     // Se a matéria do módulo mudou, as questões dele acompanham
