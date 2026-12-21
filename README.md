@@ -5,4 +5,4 @@ Funciona offline e pode ser instalado no celular.
 
 Acesse: https://ffdouglasss22-collab.github.io/meus-estudos/
 
-Ao atualizar os arquivos, aumente o número da `VERSAO` em `sw.js` (v1 → v2) para todo mundo receber a nova versão.
+Ao lançar uma versão nova, aumente a `VERSAO` em `sw.js` (v4 → v5) e o `VERSAO_DO_APP` em `app.js` (4 → 5). O app mostra "Nova versão disponível — Atualizar" para quem já usa.

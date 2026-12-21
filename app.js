@@ -607,6 +607,7 @@ function desenharAjustes() {
   texto.classList.toggle('atrasado', precisaDeBackup());
   buscar('#botao-exportar').disabled = !temAlgumDado();
   desenharAreaInstalar();
+  desenharAreaAtualizar();
 }
 
 function abrirAjustes() {
@@ -743,9 +744,103 @@ async function instalarApp() {
   desenharAreaInstalar();
 }
 
+/* ---------- Atualizações do app ----------
+   Quando sai uma versão nova, o service worker baixa ela em segundo plano e
+   o app mostra "Nova versão disponível — Atualizar". Ao tocar, troca na hora.
+   IMPORTANTE: ao lançar uma versão, aumente este número e a VERSAO do sw.js. */
+const VERSAO_DO_APP = 4;
+let registroDoServiceWorker = null;
+let atualizacaoPronta = false;
+let pediuParaAtualizar = false;
+let procurandoAtualizacao = false;
+
+function avisarQueTemAtualizacao() {
+  atualizacaoPronta = true;
+  buscar('#barra-atualizacao').hidden = false;
+  if (buscar('#janela-ajustes').open) desenharAreaAtualizar();
+}
+
+function acompanharAtualizacoes(registro) {
+  registroDoServiceWorker = registro;
+  // Já tem uma versão nova baixada, esperando
+  if (registro.waiting && navigator.serviceWorker.controller) avisarQueTemAtualizacao();
+  // Uma versão nova começou a ser baixada agora
+  registro.addEventListener('updatefound', () => {
+    const nova = registro.installing;
+    if (!nova) return;
+    nova.addEventListener('statechange', () => {
+      if (nova.state === 'installed' && navigator.serviceWorker.controller) avisarQueTemAtualizacao();
+    });
+  });
+}
+
+function atualizarApp() {
+  const nova = registroDoServiceWorker && registroDoServiceWorker.waiting;
+  buscar('#barra-atualizacao').hidden = true;
+  if (!nova) return location.reload();
+  pediuParaAtualizar = true;
+  mostrarAviso('Atualizando…');
+  nova.postMessage('atualizar'); // a página recarrega sozinha quando a troca termina
+}
+
+// Espera a versão que está sendo baixada terminar (ou desistir depois de alguns segundos)
+function esperarDownloadDaVersao(registro) {
+  const baixando = registro.installing;
+  if (!baixando) return Promise.resolve();
+  return new Promise(resolver => {
+    const terminou = () => { if (baixando.state !== 'installing') resolver(); };
+    baixando.addEventListener('statechange', terminou);
+    setTimeout(resolver, 15000);
+  });
+}
+
+async function procurarAtualizacao() {
+  if (!registroDoServiceWorker || procurandoAtualizacao) return;
+  procurandoAtualizacao = true;
+  desenharAreaAtualizar();
+  try {
+    await registroDoServiceWorker.update();
+    await esperarDownloadDaVersao(registroDoServiceWorker);
+  } catch (erro) {
+    procurandoAtualizacao = false;
+    desenharAreaAtualizar();
+    return mostrarAviso('Sem internet. Tente de novo mais tarde.');
+  }
+  procurandoAtualizacao = false;
+  if (registroDoServiceWorker.waiting && navigator.serviceWorker.controller) avisarQueTemAtualizacao();
+  else mostrarAviso('Você já está com a versão mais nova ✓');
+  desenharAreaAtualizar();
+}
+
+function desenharAreaAtualizar() {
+  const area = buscar('#area-atualizar');
+  const versao = `<p class="versao-app">Versão instalada: <b>${VERSAO_DO_APP}</b></p>`;
+  if (!registroDoServiceWorker) {
+    area.innerHTML = versao + '<p class="dica sem-margem">As atualizações chegam sozinhas quando o app é aberto pelo endereço do site.</p>';
+  } else if (atualizacaoPronta) {
+    area.innerHTML = versao + `
+      <p class="dica">Tem uma versão nova pronta. Seus dados continuam todos salvos.</p>
+      <button type="button" class="botao botao-principal largura-total" data-acao="atualizar-app">${icone('brilho')} Atualizar agora</button>`;
+  } else {
+    area.innerHTML = versao + `
+      <button type="button" class="botao botao-suave largura-total" data-acao="procurar-atualizacao" ${procurandoAtualizacao ? 'disabled' : ''}>
+        ${icone('repetir')} ${procurandoAtualizacao ? 'Procurando…' : 'Procurar atualização'}</button>`;
+  }
+}
+
 // O service worker guarda o app no aparelho para abrir sem internet (só funciona num site https)
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').then(acompanharAtualizacoes).catch(() => {});
+  });
+  // Quando a versão nova assume, recarrega a página para mostrar ela
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (pediuParaAtualizar) location.reload();
+  });
+  // Ao voltar para o app, confere se saiu versão nova
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && registroDoServiceWorker) registroDoServiceWorker.update().catch(() => {});
+  });
 }
 
 function atualizarTudo() {
@@ -2167,6 +2262,9 @@ document.addEventListener('click', evento => {
   if (opcaoTema) return escolherTema(opcaoTema.dataset.escolherTema);
 
   if (alvo.closest('[data-acao="instalar"]')) return instalarApp();
+  if (alvo.closest('[data-acao="atualizar-app"]')) return atualizarApp();
+  if (alvo.closest('[data-acao="procurar-atualizacao"]')) return procurarAtualizacao();
+  if (alvo.closest('[data-acao="fechar-barra-atualizacao"]')) { buscar('#barra-atualizacao').hidden = true; return; }
 
   const ajustar = alvo.closest('[data-ajustar-horas]');
   if (ajustar) return ajustarHorasDaMateria(ajustar.dataset.ajustarHoras, Number(ajustar.dataset.passo));

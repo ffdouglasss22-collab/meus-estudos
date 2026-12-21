@@ -1,13 +1,13 @@
 /* =========================================================
    Service worker — faz o app abrir e funcionar SEM INTERNET.
    Na primeira visita ele guarda os arquivos do app no aparelho.
-   Nas próximas, abre na hora pelo que está guardado e, se tiver
-   internet, busca a versão nova em segundo plano.
+   Nas próximas, abre na hora pelo que está guardado.
 
    IMPORTANTE: quando lançar uma atualização do app, mude o
-   número da VERSAO abaixo (v1 → v2) para todo mundo receber.
+   número da VERSAO abaixo (v4 → v5) e também VERSAO_DO_APP no
+   app.js. O app mostra "Nova versão disponível — Atualizar".
    ========================================================= */
-const VERSAO = 'meus-estudos-v3';
+const VERSAO = 'meus-estudos-v4';
 
 const ARQUIVOS_DO_APP = [
   './',
@@ -26,44 +26,48 @@ const ARQUIVOS_DO_APP = [
   './icones/apple-touch-icon.png',
 ];
 
-// 1) Instalação: guarda todos os arquivos do app
+// 1) Instalação: baixa e guarda todos os arquivos da versão nova.
+//    Ela fica esperando até a pessoa tocar em "Atualizar" no app.
 self.addEventListener('install', evento => {
-  evento.waitUntil(caches.open(VERSAO).then(cache => cache.addAll(ARQUIVOS_DO_APP)));
-  self.skipWaiting();
+  evento.waitUntil(caches.open(VERSAO).then(cache =>
+    cache.addAll(ARQUIVOS_DO_APP.map(endereco => new Request(endereco, { cache: 'reload' })))));
+});
+
+// O app pede para trocar para a versão nova (botão "Atualizar")
+self.addEventListener('message', evento => {
+  if (evento.data === 'atualizar') self.skipWaiting();
 });
 
 // 2) Ativação: apaga as versões antigas guardadas
 self.addEventListener('activate', evento => {
   evento.waitUntil(
-    caches.keys().then(nomes => Promise.all(nomes.filter(nome => nome !== VERSAO).map(nome => caches.delete(nome))))
+    caches.keys()
+      .then(nomes => Promise.all(nomes.filter(nome => nome !== VERSAO).map(nome => caches.delete(nome))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
-// 3) Cada pedido de arquivo: responde com o que está guardado e atualiza em segundo plano
+// 3) Cada pedido de arquivo: responde com o que está guardado (abre na hora e sem internet).
+//    Só o que ainda não estiver guardado vem da internet.
 self.addEventListener('fetch', evento => {
   const pedido = evento.request;
   if (pedido.method !== 'GET' || new URL(pedido.url).origin !== self.location.origin) return;
 
-  // Busca na internet (se tiver) e guarda a versão mais nova
-  const daInternet = fetch(pedido)
-    .then(async resposta => {
-      if (resposta.ok) {
-        const cache = await caches.open(VERSAO);
-        await cache.put(pedido, resposta.clone());
-      }
-      return resposta;
-    })
-    .catch(() => null);
-  evento.waitUntil(daInternet);
-
   evento.respondWith((async () => {
-    const guardado = await caches.match(pedido, { ignoreSearch: true });
+    const cache = await caches.open(VERSAO);
+    const guardado = await cache.match(pedido, { ignoreSearch: true });
     if (guardado) return guardado;
-    const resposta = await daInternet;
-    if (resposta) return resposta;
-    // Sem internet e sem nada guardado: se for uma página, mostra o app
-    if (pedido.mode === 'navigate') return caches.match('./index.html');
-    return Response.error();
+    try {
+      const resposta = await fetch(pedido);
+      if (resposta.ok) cache.put(pedido, resposta.clone());
+      return resposta;
+    } catch (erro) {
+      // Sem internet e sem nada guardado: se for uma página, mostra o app
+      if (pedido.mode === 'navigate') {
+        const app = await cache.match('./index.html');
+        if (app) return app;
+      }
+      return Response.error();
+    }
   })());
 });

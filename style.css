@@ -489,6 +489,23 @@ h2 { font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
 }
 .aviso.visivel { opacity: 1; transform: translate(-50%, 0); }
 
+/* Barra "Nova versão disponível" */
+.barra-atualizacao {
+  position: fixed; z-index: 45; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--altura-abas) + 14px + env(safe-area-inset-bottom, 0px));
+  width: min(460px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px;
+  background: var(--cor-cartao); color: var(--cor-texto); border: 1px solid var(--cor-borda);
+  border-radius: 18px; padding: 10px 10px 10px 16px; box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+  animation: subir-barra .3s ease;
+}
+.barra-atualizacao[hidden] { display: none; }
+.barra-atualizacao-texto { flex: 1; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .92rem; }
+.barra-atualizacao-texto .icone { color: var(--primaria); }
+.botao-fechar-barra { border: 0; background: none; color: var(--cor-texto-suave); width: 32px; height: 32px; border-radius: 10px; flex-shrink: 0; }
+@keyframes subir-barra { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translateX(-50%); } }
+.versao-app { font-size: .9rem; color: var(--cor-texto-suave); margin-bottom: 10px; }
+.versao-app b { color: var(--cor-texto); }
+
 /* ---------- Telas maiores ---------- */
 @media (min-width: 760px) {
   body { padding-bottom: 40px; }
@@ -506,6 +523,7 @@ h2 { font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
   .numero { padding: 20px 22px; }
   .numero strong { font-size: 1.7rem; }
   .aviso { bottom: 30px; }
+  .barra-atualizacao { bottom: 24px; }
   .janela { margin: auto; border-radius: 26px; }
 }
 @media (min-width: 1000px) {

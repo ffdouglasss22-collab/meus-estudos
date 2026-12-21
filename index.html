@@ -536,6 +536,11 @@
       </section>
 
       <section class="secao-ajuste">
+        <h3><svg class="icone" aria-hidden="true"><use href="#i-repetir"/></svg> Atualizações</h3>
+        <div id="area-atualizar"></div>
+      </section>
+
+      <section class="secao-ajuste">
         <h3><svg class="icone" aria-hidden="true"><use href="#i-celular"/></svg> Instalar o app</h3>
         <div id="area-instalar"></div>
       </section>
@@ -561,6 +566,13 @@
 
   <!-- Aviso rápido que aparece e some sozinho -->
   <div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+
+  <!-- Aparece quando existe uma versão nova do app -->
+  <div id="barra-atualizacao" class="barra-atualizacao" role="status" hidden>
+    <span class="barra-atualizacao-texto"><svg class="icone" aria-hidden="true"><use href="#i-brilho"/></svg> Nova versão disponível</span>
+    <button type="button" class="botao botao-principal botao-pequeno" data-acao="atualizar-app">Atualizar</button>
+    <button type="button" class="botao-fechar-barra" data-acao="fechar-barra-atualizacao" aria-label="Agora não">✕</button>
+  </div>
 
   <script src="app.js"></script>
 </body>
