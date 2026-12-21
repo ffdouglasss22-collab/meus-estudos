@@ -30,7 +30,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 
@@ -70,6 +70,7 @@
     <symbol id="i-celular" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></symbol>
     <symbol id="i-escudo" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.3 7.5 9.5 4.3-1.2 7.5-5 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-lixeira" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4h5v2.5M6.5 6.5l1 13.5h9l1-13.5"/></symbol>
+    <symbol id="i-sino" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
     <symbol id="i-festa" viewBox="0 0 24 24"><path d="M4 20 8.5 8.5l7 7z"/><path d="M14 4.5c.5 1.5 0 3-1.5 3.5M19.5 10c-1.5-.5-3 0-3.5 1.5M17 3.5v1M20.5 7h-1"/></symbol>
   </svg>
 
@@ -124,6 +125,12 @@
       <!-- Sessão em andamento (atalho para o cronômetro) -->
       <button id="aviso-cronometro" class="aviso-cronometro" data-ir-para="foco" hidden></button>
 
+      <!-- Contagem regressiva para a prova e ciclo de estudos -->
+      <div id="linha-prova-ciclo" class="grade-duas-colunas">
+        <div id="cartao-prova" class="cartao cartao-prova"></div>
+        <div id="cartao-ciclo-inicio" class="cartao cartao-ciclo-inicio"></div>
+      </div>
+
       <div class="cartoes-numeros">
         <div class="cartao numero numero-hoje">
           <span class="numero-rotulo">Hoje</span>
@@ -174,7 +181,12 @@
             <button class="botao-mes" id="botao-mes-seguinte" aria-label="Próximo mês">›</button>
           </div>
         </div>
+        <div class="alternar-visao" role="group" aria-label="Ver o mês como">
+          <button type="button" class="ativo" data-visao-mes="grafico"><svg class="icone" aria-hidden="true"><use href="#i-tendencia"/></svg> Gráfico</button>
+          <button type="button" data-visao-mes="calendario"><svg class="icone" aria-hidden="true"><use href="#i-calendario"/></svg> Calendário</button>
+        </div>
         <div id="grafico-mes"></div>
+        <div id="calendario-mes" hidden></div>
       </div>
 
       <div class="cartao">
@@ -190,10 +202,22 @@
     <section id="tela-foco" class="tela">
       <div class="cartao cartao-foco">
         <div class="escolhas-foco">
-          <label class="campo">
-            <span>Matéria</span>
-            <select id="campo-materia-foco" class="entrada-texto"></select>
-          </label>
+          <div class="campos-lado-a-lado">
+            <label class="campo">
+              <span>Matéria</span>
+              <select id="campo-materia-foco" class="entrada-texto"></select>
+            </label>
+            <label class="campo">
+              <span>Tipo de estudo</span>
+              <select id="campo-tipo-foco" class="entrada-texto">
+              <option value="teoria">Teoria</option>
+              <option value="revisao">Revisão</option>
+              <option value="questoes">Questões</option>
+              <option value="videoaula">Videoaula</option>
+              <option value="leitura">Leitura / PDF</option>
+              </select>
+            </label>
+          </div>
           <div class="campo">
             <span>Modo</span>
             <div id="modos-foco" class="modos"></div>
@@ -223,12 +247,24 @@
 
       <div class="grade-duas-colunas">
         <form id="formulario-manual" class="cartao">
-          <h2>Registrar sessão manual</h2>
-          <p class="dica">Estudou sem o cronômetro? Anote aqui.</p>
-          <label class="campo">
-            <span>Matéria</span>
-            <select name="materia" id="campo-materia-manual" class="entrada-texto"></select>
-          </label>
+          <h2>Registrar estudo sem cronômetro</h2>
+          <p class="dica">Estudou sem o app aberto? Anote aqui o tempo e o que você fez.</p>
+          <div class="campos-lado-a-lado">
+            <label class="campo">
+              <span>Matéria</span>
+              <select name="materia" id="campo-materia-manual" class="entrada-texto"></select>
+            </label>
+            <label class="campo">
+              <span>Tipo de estudo</span>
+              <select name="tipo" class="entrada-texto">
+              <option value="teoria">Teoria</option>
+              <option value="revisao">Revisão</option>
+              <option value="questoes">Questões</option>
+              <option value="videoaula">Videoaula</option>
+              <option value="leitura">Leitura / PDF</option>
+              </select>
+            </label>
+          </div>
           <div class="campos-lado-a-lado">
             <label class="campo">
               <span>Minutos</span>
@@ -239,7 +275,11 @@
               <input name="data" class="entrada-texto" type="date" required>
             </label>
           </div>
-          <button type="submit" class="botao botao-principal largura-total">Salvar sessão</button>
+          <label class="campo">
+            <span>Páginas lidas (opcional)</span>
+            <input name="paginas" class="entrada-texto" type="number" min="0" max="2000" inputmode="numeric" placeholder="Ex.: 12">
+          </label>
+          <button type="submit" class="botao botao-principal largura-total">Salvar estudo</button>
         </form>
 
         <div class="cartao">
@@ -251,6 +291,13 @@
 
     <!-- ===================== 3. MATÉRIAS ===================== -->
     <section id="tela-materias" class="tela">
+      <div class="subabas tres" role="group" aria-label="Escolher parte">
+        <button class="subaba ativa" data-sub-materias="lista"><svg class="icone" aria-hidden="true"><use href="#i-livros"/></svg> Matérias</button>
+        <button class="subaba" data-sub-materias="ciclo"><svg class="icone" aria-hidden="true"><use href="#i-repetir"/></svg> Ciclo</button>
+        <button class="subaba" data-sub-materias="edital"><svg class="icone" aria-hidden="true"><use href="#i-tarefas"/></svg> Edital</button>
+      </div>
+
+      <div id="sub-materias-lista">
       <div class="barra-acoes">
         <p class="dica sem-margem">Toque em uma matéria para editar.</p>
         <button class="botao botao-principal" id="botao-nova-materia">+ Nova matéria</button>
@@ -269,6 +316,17 @@
       </div>
 
       <div id="lista-materias" class="grade-materias"></div>
+      </div>
+
+      <!-- Ciclo de estudos: matérias em sequência, cada uma com seu tempo -->
+      <div id="sub-materias-ciclo" hidden>
+        <div id="cartao-ciclo"></div>
+      </div>
+
+      <!-- Edital verticalizado: assuntos de cada matéria para marcar -->
+      <div id="sub-materias-edital" hidden>
+        <div id="cartao-edital"></div>
+      </div>
     </section>
 
     <!-- ===================== 4. TAREFAS E PROVAS ===================== -->
@@ -305,6 +363,13 @@
     </section>
     <!-- ===================== 5. DESEMPENHO (QUESTÕES) ===================== -->
     <section id="tela-desempenho" class="tela">
+      <div class="subabas tres" role="group" aria-label="Escolher parte">
+        <button class="subaba ativa" data-sub-desempenho="questoes"><svg class="icone" aria-hidden="true"><use href="#i-pizza"/></svg> Questões</button>
+        <button class="subaba" data-sub-desempenho="simulados"><svg class="icone" aria-hidden="true"><use href="#i-prova"/></svg> Simulados</button>
+        <button class="subaba" data-sub-desempenho="tempo"><svg class="icone" aria-hidden="true"><use href="#i-ampulheta"/></svg> Tempo</button>
+      </div>
+
+      <div id="sub-desempenho-questoes">
       <div class="barra-acoes">
         <div class="filtros" role="group" aria-label="Período">
           <button class="filtro-periodo ativo" data-periodo="tudo">Tudo</button>
@@ -338,6 +403,26 @@
       <div class="cartao">
         <h2>Últimos registros</h2>
         <div id="historico-questoes"></div>
+      </div>
+      </div>
+
+      <div id="sub-desempenho-simulados" hidden>
+        <div class="barra-acoes">
+          <p class="dica sem-margem">Anote a nota de cada simulado e acompanhe sua evolução.</p>
+          <button class="botao botao-principal" data-acao="novo-simulado">+ Simulado</button>
+        </div>
+        <div id="area-simulados"></div>
+      </div>
+
+      <div id="sub-desempenho-tempo" hidden>
+        <div class="barra-acoes">
+          <div class="filtros" role="group" aria-label="Período do tempo">
+            <button class="filtro-tempo ativo" data-periodo-tempo="30">30 dias</button>
+            <button class="filtro-tempo" data-periodo-tempo="7">7 dias</button>
+            <button class="filtro-tempo" data-periodo-tempo="tudo">Tudo</button>
+          </div>
+        </div>
+        <div id="area-tempo"></div>
       </div>
     </section>
   </main>
@@ -507,6 +592,103 @@
     </form>
   </dialog>
 
+  <!-- ===================== JANELA: PROVA ===================== -->
+  <dialog id="janela-prova" class="janela">
+    <form id="formulario-prova" method="dialog">
+      <div class="janela-cabecalho">
+        <h2><svg class="icone" aria-hidden="true"><use href="#i-alvo"/></svg> Data da prova</h2>
+        <button type="button" class="botao-fechar" data-fechar aria-label="Fechar">✕</button>
+      </div>
+      <label class="campo">
+        <span>Qual prova</span>
+        <input name="nome" class="entrada-texto" maxlength="60" placeholder="Ex.: Concurso do INSS, ENEM, OAB" required>
+      </label>
+      <label class="campo">
+        <span>Data da prova</span>
+        <input name="data" class="entrada-texto" type="date" required>
+      </label>
+      <div class="linha-botoes">
+        <button type="button" id="botao-excluir-prova" class="botao botao-perigo" hidden>Remover</button>
+        <button type="submit" class="botao botao-principal crescer">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ===================== JANELA: CICLO DE ESTUDOS ===================== -->
+  <dialog id="janela-ciclo" class="janela">
+    <form id="formulario-ciclo" method="dialog">
+      <div class="janela-cabecalho">
+        <h2><svg class="icone" aria-hidden="true"><use href="#i-repetir"/></svg> Montar ciclo</h2>
+        <button type="button" class="botao-fechar" data-fechar aria-label="Fechar">✕</button>
+      </div>
+      <p class="dica">Coloque as matérias na ordem em que quer estudar e quanto tempo dedicar a cada uma.
+        Quando terminar a última, o ciclo recomeça. Uma matéria pode aparecer mais de uma vez.</p>
+      <div id="itens-ciclo" class="itens-ciclo"></div>
+      <div class="linha-botoes">
+        <button type="button" class="botao botao-suave crescer" data-acao="adicionar-item-ciclo">+ Adicionar matéria</button>
+        <button type="button" class="botao botao-suave crescer" data-acao="preencher-ciclo">Usar todas as matérias</button>
+      </div>
+      <p id="total-ciclo" class="total-ciclo"></p>
+      <p id="erro-ciclo" class="mensagem-erro" hidden></p>
+      <div class="linha-botoes">
+        <button type="button" id="botao-apagar-ciclo" class="botao botao-perigo" hidden>Apagar ciclo</button>
+        <button type="submit" class="botao botao-principal crescer">Salvar ciclo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ===================== JANELA: EDITAL DA MATÉRIA ===================== -->
+  <dialog id="janela-edital" class="janela">
+    <form id="formulario-edital" method="dialog">
+      <div class="janela-cabecalho">
+        <h2 id="titulo-janela-edital">Edital</h2>
+        <button type="button" class="botao-fechar" data-fechar aria-label="Fechar">✕</button>
+      </div>
+      <div id="progresso-edital-materia"></div>
+      <label class="campo">
+        <span>Adicionar assuntos (um por linha)</span>
+        <textarea name="novos" class="entrada-texto area-texto" rows="3" maxlength="4000"
+          placeholder="Cole aqui os assuntos do edital. Ex.:&#10;Concordância verbal&#10;Crase&#10;Regência"></textarea>
+      </label>
+      <button type="submit" class="botao botao-principal largura-total">Adicionar ao edital</button>
+      <div id="lista-topicos" class="lista-topicos"></div>
+    </form>
+  </dialog>
+
+  <!-- ===================== JANELA: SIMULADO ===================== -->
+  <dialog id="janela-simulado" class="janela">
+    <form id="formulario-simulado" method="dialog">
+      <div class="janela-cabecalho">
+        <h2 id="titulo-janela-simulado">Registrar simulado</h2>
+        <button type="button" class="botao-fechar" data-fechar aria-label="Fechar">✕</button>
+      </div>
+      <label class="campo">
+        <span>Nome do simulado</span>
+        <input name="nome" class="entrada-texto" maxlength="60" placeholder="Ex.: Simulado 3 — banca Cebraspe" required>
+      </label>
+      <div class="campos-lado-a-lado">
+        <label class="campo">
+          <span>Total de questões</span>
+          <input name="total" class="entrada-texto" type="number" min="1" max="1000" inputmode="numeric" placeholder="Ex.: 120" required>
+        </label>
+        <label class="campo">
+          <span>Quantas acertei</span>
+          <input name="acertos" class="entrada-texto" type="number" min="0" max="1000" inputmode="numeric" placeholder="Ex.: 84" required>
+        </label>
+      </div>
+      <label class="campo">
+        <span>Data</span>
+        <input name="data" class="entrada-texto" type="date" required>
+      </label>
+      <p id="previa-simulado" class="dica"></p>
+      <p id="erro-simulado" class="mensagem-erro" hidden></p>
+      <div class="linha-botoes">
+        <button type="button" id="botao-excluir-simulado" class="botao botao-perigo" hidden>Excluir</button>
+        <button type="submit" class="botao botao-principal crescer">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ===================== JANELA: AJUSTES ===================== -->
   <dialog id="janela-ajustes" class="janela">
     <form method="dialog">
@@ -533,6 +715,11 @@
           <button type="button" id="botao-importar" class="botao botao-suave"><svg class="icone" aria-hidden="true"><use href="#i-enviar"/></svg> Restaurar</button>
         </div>
         <input type="file" id="arquivo-backup" accept=".json,application/json" hidden>
+      </section>
+
+      <section class="secao-ajuste">
+        <h3><svg class="icone" aria-hidden="true"><use href="#i-sino"/></svg> Alarme e notificações</h3>
+        <div id="area-notificacoes"></div>
       </section>
 
       <section class="secao-ajuste">
@@ -574,6 +761,6 @@
     <button type="button" class="botao-fechar-barra" data-acao="fechar-barra-atualizacao" aria-label="Agora não">✕</button>
   </div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

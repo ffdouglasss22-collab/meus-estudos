@@ -38,6 +38,16 @@ const CHAVE_TEMA = 'meus-estudos-tema';
 const CHAVE_ULTIMO_BACKUP = 'meus-estudos-ultimo-backup';
 const DIAS_PARA_LEMBRAR_BACKUP = 14;
 
+// Tipos de estudo (para separar o tempo em teoria, revisão, questões...)
+const TIPOS_ESTUDO = [
+  { id: 'teoria', nome: 'Teoria' },
+  { id: 'revisao', nome: 'Revisão' },
+  { id: 'questoes', nome: 'Questões' },
+  { id: 'videoaula', nome: 'Videoaula' },
+  { id: 'leitura', nome: 'Leitura / PDF' },
+];
+function nomeDoTipo(id) { return (TIPOS_ESTUDO.find(tipo => tipo.id === id) || {}).nome || ''; }
+
 
 // Revisão espaçada: dias depois de terminar o módulo.
 // Depois da última da lista, as revisões continuam a cada INTERVALO_REVISAO_CONTINUA dias.
@@ -51,12 +61,15 @@ const INTERVALO_REVISAO_CONTINUA = 30;
 
 function criarDadosVazios() {
   return {
-    materias: [], // { id, nome, emoji, cor, metaSemanalHoras }
-    sessoes: [],  // { id, materiaId, minutos, data: 'AAAA-MM-DD', criadaEm, origem: 'cronometro' | 'manual' }
+    materias: [], // { id, nome, emoji, cor, metaSemanalHoras, topicos: [{ id, nome, feito, feitoEm }] }
+    sessoes: [],  // { id, materiaId, minutos, data: 'AAAA-MM-DD', criadaEm, origem: 'cronometro' | 'manual', tipo, paginas }
     tarefas: [],  // { id, titulo, tipo, materiaId, prazo: 'AAAA-MM-DD', concluida, concluidaEm, anotacoes: [{ id, data, conteudo, pagina, texto, criadaEm }] }
     modulos: [],  // { id, nome, materiaId, concluidoEm: 'AAAA-MM-DD', revisoesFeitas: ['AAAA-MM-DD', ...] }
     questoes: [], // { id, materiaId, moduloId (ou ''), data: 'AAAA-MM-DD', feitas, acertos }  (erros = feitas - acertos)
     metaSemanalTotalHoras: 0, // quantas horas quer estudar na semana (0 = usa a soma das matérias)
+    ciclo: { itens: [], posicao: 0, inicioEm: 0, voltas: 0 }, // itens: [{ id, materiaId, minutos }]
+    simulados: [], // { id, nome, data, total, acertos, criadoEm }
+    prova: null,   // { nome, data: 'AAAA-MM-DD' }
   };
 }
 
@@ -65,13 +78,21 @@ function normalizarDados(salvo) {
     return {
       materias: (salvo.materias || []).map(materia => {
         const posicao = CORES_ANTIGAS.indexOf(materia.cor);
-        return posicao >= 0 ? { ...materia, cor: CORES_MATERIA[posicao] } : materia;
+        return { ...materia, cor: posicao >= 0 ? CORES_MATERIA[posicao] : materia.cor, topicos: materia.topicos || [] };
       }),
       sessoes: salvo.sessoes || [],
       tarefas: (salvo.tarefas || []).map(tarefa => ({ ...tarefa, anotacoes: tarefa.anotacoes || [] })),
       modulos: salvo.modulos || [],
       questoes: salvo.questoes || [],
       metaSemanalTotalHoras: Number(salvo.metaSemanalTotalHoras) || 0,
+      ciclo: {
+        itens: ((salvo.ciclo && salvo.ciclo.itens) || []).filter(item => (salvo.materias || []).some(m => m.id === item.materiaId)),
+        posicao: (salvo.ciclo && salvo.ciclo.posicao) || 0,
+        inicioEm: (salvo.ciclo && salvo.ciclo.inicioEm) || 0,
+        voltas: (salvo.ciclo && salvo.ciclo.voltas) || 0,
+      },
+      simulados: salvo.simulados || [],
+      prova: salvo.prova && salvo.prova.data ? salvo.prova : null,
       exemplo: salvo.exemplo === true, // true enquanto o app mostra os dados de exemplo
     };
 }
@@ -102,6 +123,7 @@ function criarCronometroParado() {
     duracaoMs: 0,       // duração total da fase atual
     materiaId: '',
     modoId: MODOS_POMODORO[0].id,
+    tipo: 'teoria',     // tipo de estudo da sessão
   };
 }
 function carregarCronometro() {
@@ -416,8 +438,8 @@ function comecarFase(fase, momentoDeInicio) {
 }
 
 // Registra uma sessão de estudo
-function registrarSessao(materiaId, minutos, data, origem) {
-  dados.sessoes.push({ id: criarId(), materiaId, minutos, data, criadaEm: Date.now(), origem });
+function registrarSessao(materiaId, minutos, data, origem, extras = {}) {
+  dados.sessoes.push({ id: criarId(), materiaId, minutos, data, criadaEm: Date.now(), origem, ...extras });
   salvarDados();
 }
 
@@ -429,18 +451,20 @@ function verificarCronometro() {
   while (cronometro.rodando && Date.now() >= cronometro.terminaEm) {
     const momentoDoFim = cronometro.terminaEm;
     if (cronometro.fase === 'foco') {
-      registrarSessao(cronometro.materiaId, modoAtual().foco, dataParaTexto(new Date(momentoDoFim)), 'cronometro');
+      registrarSessao(cronometro.materiaId, modoAtual().foco, dataParaTexto(new Date(momentoDoFim)), 'cronometro', { tipo: cronometro.tipo });
       comecarFase('pausa', momentoDoFim);
       mostrarAviso(`Sessão de ${modoAtual().foco} min salva! Hora da pausa`);
+      notificar('Foco concluído ✓', `${modoAtual().foco} min de ${buscarMateria(cronometro.materiaId).nome} salvos. Hora da pausa!`);
     } else {
-      cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+      cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId, tipo: cronometro.tipo };
       mostrarAviso('Pausa encerrada! Bora para mais um ciclo?');
+      notificar('Pausa encerrada', 'Bora para mais um ciclo de foco?');
     }
     mudouAlgo = true;
   }
 
   if (mudouAlgo) {
-    tocarSom();
+    tocarAlarme();
     salvarCronometro();
     atualizarTudo();
   } else {
@@ -451,7 +475,7 @@ function verificarCronometro() {
 // Termina antes da hora e salva o tempo já estudado
 function finalizarAgora() {
   if (cronometro.fase === 'pausa') {
-    cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+    cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId, tipo: cronometro.tipo };
     salvarCronometro();
     atualizarTudo();
     return mostrarAviso('Pausa encerrada');
@@ -460,12 +484,12 @@ function finalizarAgora() {
 
   const minutosEstudados = Math.round((cronometro.duracaoMs - tempoRestanteMs()) / 60000);
   if (minutosEstudados >= 1) {
-    registrarSessao(cronometro.materiaId, minutosEstudados, hojeTexto(), 'cronometro');
+    registrarSessao(cronometro.materiaId, minutosEstudados, hojeTexto(), 'cronometro', { tipo: cronometro.tipo });
     mostrarAviso(`${formatarDuracao(minutosEstudados)} de estudo salvos ✓`);
   } else {
     mostrarAviso('Menos de 1 minuto: nada foi salvo');
   }
-  cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+  cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId, tipo: cronometro.tipo };
   salvarCronometro();
   atualizarTudo();
 }
@@ -474,7 +498,7 @@ async function zerarCronometro() {
   if (cronometro.fase === 'parado') return;
   const passouMaisDeUmMinuto = cronometro.fase === 'foco' && cronometro.duracaoMs - tempoRestanteMs() > 60000;
   if (passouMaisDeUmMinuto && !(await pedirConfirmacao('Zerar o cronômetro sem salvar o tempo estudado?', 'Zerar'))) return;
-  cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+  cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId, tipo: cronometro.tipo };
   salvarCronometro();
   atualizarCronometroNaTela();
   mostrarAviso('Cronômetro zerado');
@@ -509,6 +533,8 @@ function atualizarCronometroNaTela() {
   buscar('#botao-finalizar').disabled = parado;
   buscar('#botao-finalizar').innerHTML = cronometro.fase === 'pausa' ? `${icone('pular')} Pular` : `${icone('check')} Finalizar`;
   buscar('#campo-materia-foco').disabled = !parado;
+  buscar('#campo-tipo-foco').disabled = !parado;
+  buscar('#campo-tipo-foco').value = cronometro.tipo || 'teoria';
   buscarTodos('.modo').forEach(botao => { botao.disabled = !parado; });
 
   const dicas = {
@@ -539,7 +565,8 @@ function atualizarCronometroNaTela() {
    ========================================================= */
 
 function temAlgumDado() {
-  return dados.materias.length + dados.sessoes.length + dados.tarefas.length + dados.modulos.length + dados.questoes.length > 0;
+  return dados.materias.length + dados.sessoes.length + dados.tarefas.length + dados.modulos.length + dados.questoes.length
+    + dados.simulados.length + (dados.prova ? 1 : 0) > 0;
 }
 
 // Mostra "Dados de exemplo" quando o app está vazio e "Começar do zero" quando já tem algo salvo
@@ -608,6 +635,7 @@ function desenharAjustes() {
   buscar('#botao-exportar').disabled = !temAlgumDado();
   desenharAreaInstalar();
   desenharAreaAtualizar();
+  desenharAreaNotificacoes();
 }
 
 function abrirAjustes() {
@@ -748,7 +776,7 @@ async function instalarApp() {
    Quando sai uma versão nova, o service worker baixa ela em segundo plano e
    o app mostra "Nova versão disponível — Atualizar". Ao tocar, troca na hora.
    IMPORTANTE: ao lançar uma versão, aumente este número, a VERSAO do sw.js e o ?v= no index.html. */
-const VERSAO_DO_APP = 5;
+const VERSAO_DO_APP = 6;
 let registroDoServiceWorker = null;
 let atualizacaoPronta = false;
 let pediuParaAtualizar = false;
@@ -853,6 +881,13 @@ function atualizarTudo() {
   desenharTarefas();
   desenharRevisoes();
   desenharDesempenho();
+  desenharCartaoProva();
+  desenharCicloNaVisaoGeral();
+  desenharCiclo();
+  desenharEdital();
+  desenharSimulados();
+  desenharTempo();
+  desenharCalendarioDoMes();
 }
 
 function mostrarTela(nomeDaTela) {
@@ -883,6 +918,7 @@ function preencherSeletoresDeMateria() {
 function desenharVisaoGeral() {
   const appVazio = dados.materias.length === 0 && dados.sessoes.length === 0 && dados.tarefas.length === 0;
   buscar('#boas-vindas').hidden = !appVazio;
+  buscar('#linha-prova-ciclo').hidden = appVazio;
 
   // Hoje
   const minutosHoje = minutosNoDia(hojeTexto());
@@ -1083,6 +1119,7 @@ function mudarMesDoGrafico(passo) {
   const data = new Date(mesDoGrafico.ano, mesDoGrafico.mes + passo, 1);
   mesDoGrafico = { ano: data.getFullYear(), mes: data.getMonth() };
   desenharGraficoDoMes();
+  desenharCalendarioDoMes();
 }
 
 function desenharMateriasNaSemana() {
@@ -1210,7 +1247,7 @@ function desenharFoco() {
           <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
           <div class="item-sessao-texto">
             <strong>${protegerTexto(materia.nome)}</strong>
-            <small>${quando} · ${sessao.origem === 'manual' ? 'manual' : 'cronômetro'}</small>
+            <small>${quando} · ${[nomeDoTipo(sessao.tipo), sessao.origem === 'manual' ? 'manual' : 'cronômetro', sessao.paginas ? `${sessao.paginas} pág.` : ''].filter(Boolean).join(' · ')}</small>
           </div>
           <span class="item-sessao-duracao">${formatarDuracao(sessao.minutos)}</span>
           <button class="botao-remover" data-remover-sessao="${sessao.id}" aria-label="Remover sessão">✕</button>
@@ -1389,7 +1426,7 @@ function mostrarSubtelaTarefas(nome) {
   subtelaTarefas = nome;
   buscar('#subtela-lista').hidden = nome !== 'lista';
   buscar('#subtela-revisoes').hidden = nome !== 'revisoes';
-  buscarTodos('.subaba').forEach(botao => botao.classList.toggle('ativa', botao.dataset.subtela === nome));
+  buscarTodos('#tela-tarefas .subaba').forEach(botao => botao.classList.toggle('ativa', botao.dataset.subtela === nome));
 }
 
 function desenharRevisoes() {
@@ -1673,6 +1710,7 @@ function salvarMateria(evento) {
     emoji: emojiEscolhido,
     cor: corEscolhida,
     metaSemanalHoras,
+    topicos: materiaEmEdicao ? materiaEmEdicao.topicos || [] : [],
   };
   if (materiaEmEdicao) {
     dados.materias[dados.materias.findIndex(m => m.id === materia.id)] = materia;
@@ -1702,6 +1740,18 @@ async function excluirMateria() {
   dados.tarefas = dados.tarefas.filter(t => t.materiaId !== id);
   dados.modulos = dados.modulos.filter(m => m.materiaId !== id);
   dados.questoes = dados.questoes.filter(q => q.materiaId !== id);
+  // Tira a matéria do ciclo; se ela era a da vez, passa para a próxima etapa
+  const itensAntes = dados.ciclo.itens;
+  const itemAtual = itemAtualDoCiclo();
+  dados.ciclo.itens = itensAntes.filter(item => item.materiaId !== id);
+  if (itemAtual && itemAtual.materiaId !== id) {
+    dados.ciclo.posicao = dados.ciclo.itens.indexOf(itemAtual);
+  } else if (itemAtual) {
+    const removidosAntes = itensAntes.slice(0, dados.ciclo.posicao).filter(item => item.materiaId === id).length;
+    const proxima = dados.ciclo.posicao - removidosAntes;
+    dados.ciclo.posicao = proxima < dados.ciclo.itens.length ? proxima : 0;
+    dados.ciclo.inicioEm = Date.now();
+  }
   salvarDados();
   atualizarTudo();
   buscar('#janela-materia').close();
@@ -1972,8 +2022,11 @@ function salvarSessaoManual(evento) {
   if (!(minutos >= 1 && minutos <= 720)) return mostrarAviso('Digite entre 1 e 720 minutos');
   if (formulario.data.value > hojeTexto()) return mostrarAviso('A data não pode ser no futuro');
 
-  registrarSessao(formulario.materia.value, minutos, formulario.data.value || hojeTexto(), 'manual');
+  const paginas = Math.round(Number(formulario.paginas.value)) || 0;
+  registrarSessao(formulario.materia.value, minutos, formulario.data.value || hojeTexto(), 'manual',
+    { tipo: formulario.tipo.value, ...(paginas > 0 ? { paginas } : {}) });
   formulario.minutos.value = '';
+  formulario.paginas.value = '';
   atualizarTudo();
   mostrarAviso(`${formatarDuracao(minutos)} registrados ✓`);
 }
@@ -2068,6 +2121,735 @@ async function removerQuestoes(id) {
 
 
 /* =========================================================
+   7.6 RECURSOS DE CONCURSO
+   Contagem regressiva da prova, ciclo de estudos, edital
+   verticalizado, simulados, calendário, tempo por tipo de
+   estudo e alarme/notificações.
+   ========================================================= */
+
+/* ---------- Contagem regressiva para a prova ---------- */
+function desenharCartaoProva() {
+  const caixa = buscar('#cartao-prova');
+  const prova = dados.prova;
+  if (!prova) {
+    caixa.innerHTML = `
+      <div class="cartao-cabecalho"><h2>${icone('alvo')} Sua prova</h2></div>
+      <p class="dica">Coloque a data da prova para ver quantos dias faltam.</p>
+      <button type="button" class="botao botao-suave largura-total" data-acao="editar-prova">${icone('calendario')} Definir data da prova</button>`;
+    return;
+  }
+  const dias = diasAte(prova.data);
+  const grande = dias > 1 ? `Faltam <b>${dias}</b> dias` : dias === 1 ? 'É <b>amanhã</b>!' : dias === 0 ? '<b>É hoje!</b> Boa prova' : 'Prova realizada';
+  const semanas = dias > 13 ? `${Math.floor(dias / 7)} semanas` : '';
+  const edital = progressoDoEdital();
+  caixa.innerHTML = `
+    <div class="cartao-cabecalho">
+      <h2>${icone('alvo')} ${protegerTexto(prova.nome)}</h2>
+      <button type="button" class="botao-link" data-acao="editar-prova">Editar</button>
+    </div>
+    <p class="contagem-prova">${grande}</p>
+    <p class="dica sem-margem">${formatarDataLonga(prova.data)}${semanas ? ` · cerca de ${semanas}` : ''}</p>
+    ${edital.total ? `
+      <div class="edital-na-prova">
+        <div class="barra"><i style="width:${edital.porcentagem}%"></i></div>
+        <div class="numeros-barra"><span>Edital estudado</span><span><b>${edital.porcentagem}%</b> (${edital.feitos}/${edital.total})</span></div>
+      </div>` : ''}`;
+}
+
+function formatarDataLonga(texto) {
+  return textoParaData(texto).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+function abrirJanelaProva() {
+  const formulario = buscar('#formulario-prova');
+  formulario.reset();
+  formulario.nome.value = dados.prova ? dados.prova.nome : '';
+  formulario.data.value = dados.prova ? dados.prova.data : '';
+  formulario.data.min = hojeTexto();
+  buscar('#botao-excluir-prova').hidden = !dados.prova;
+  buscar('#janela-prova').showModal();
+}
+
+function salvarProva(evento) {
+  const formulario = evento.target;
+  dados.prova = { nome: formulario.nome.value.trim(), data: formulario.data.value };
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Data da prova salva ✓');
+}
+
+async function removerProva() {
+  if (!(await pedirConfirmacao('Remover a data da prova?', 'Remover'))) return;
+  dados.prova = null;
+  salvarDados();
+  atualizarTudo();
+  buscar('#janela-prova').close();
+  mostrarAviso('Data removida');
+}
+
+/* ---------- Ciclo de estudos ----------
+   Uma lista de matérias com o tempo de cada uma. O app mostra qual é a
+   matéria da vez; o tempo estudado nela (cronômetro ou manual) conta para
+   o item atual. Quando termina o último item, começa uma nova volta. */
+let cicloEmEdicao = [];
+
+function itemAtualDoCiclo() {
+  const ciclo = dados.ciclo;
+  if (!ciclo.itens.length) return null;
+  if (ciclo.posicao >= ciclo.itens.length) ciclo.posicao = 0;
+  return ciclo.itens[ciclo.posicao];
+}
+
+function minutosNoItemAtual() {
+  const item = itemAtualDoCiclo();
+  if (!item) return 0;
+  return somarMinutos(dados.sessoes.filter(sessao => sessao.materiaId === item.materiaId && sessao.criadaEm >= dados.ciclo.inicioEm));
+}
+
+function totalDoCiclo(itens = dados.ciclo.itens) {
+  return itens.reduce((soma, item) => soma + item.minutos, 0);
+}
+
+function avancarCiclo() {
+  const ciclo = dados.ciclo;
+  if (!ciclo.itens.length) return;
+  const concluido = minutosNoItemAtual() >= itemAtualDoCiclo().minutos;
+  ciclo.posicao += 1;
+  if (ciclo.posicao >= ciclo.itens.length) {
+    ciclo.posicao = 0;
+    ciclo.voltas += 1;
+    mostrarAviso(`Volta ${ciclo.voltas} do ciclo completa! 🎉`);
+  } else {
+    mostrarAviso(concluido ? 'Boa! Próxima matéria do ciclo' : 'Matéria pulada');
+  }
+  ciclo.inicioEm = Date.now();
+  salvarDados();
+  atualizarTudo();
+}
+
+function estudarItemDoCiclo() {
+  const item = itemAtualDoCiclo();
+  if (!item) return;
+  if (cronometro.fase === 'parado') {
+    cronometro.materiaId = item.materiaId;
+    salvarCronometro();
+    preencherSeletoresDeMateria();
+    atualizarCronometroNaTela();
+  }
+  mostrarTela('foco');
+}
+
+async function reiniciarCiclo() {
+  if (!(await pedirConfirmacao('Voltar para a primeira matéria do ciclo? O tempo já estudado continua salvo no histórico.', 'Recomeçar'))) return;
+  dados.ciclo.posicao = 0;
+  dados.ciclo.inicioEm = Date.now();
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Ciclo recomeçado');
+}
+
+// Bloco com a matéria da vez (usado na visão geral e na tela do ciclo)
+function blocoItemAtualDoCiclo() {
+  const item = itemAtualDoCiclo();
+  const materia = buscarMateria(item.materiaId);
+  const feito = minutosNoItemAtual();
+  const porcentagem = Math.min(100, Math.round((feito / item.minutos) * 100));
+  const concluido = feito >= item.minutos;
+  return `
+    <div class="ciclo-atual" style="--cor-materia:${materia.cor}">
+      <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
+      <div class="ciclo-atual-texto">
+        <small>Agora é a vez de</small>
+        <strong>${protegerTexto(materia.nome)}</strong>
+      </div>
+      <span class="etiqueta-suave">${dados.ciclo.posicao + 1}/${dados.ciclo.itens.length}</span>
+    </div>
+    <div class="barra ${concluido ? 'completa' : ''}"><i style="width:${porcentagem}%;${concluido ? '' : `background:${materia.cor}`}"></i></div>
+    <div class="numeros-barra">
+      <span><b>${formatarDuracao(feito)}</b> de ${formatarDuracao(item.minutos)}</span>
+      <span>${concluido ? '<b>Concluída ✓</b>' : `faltam <b>${formatarDuracao(item.minutos - feito)}</b>`}</span>
+    </div>
+    <div class="linha-botoes">
+      ${concluido
+        ? `<button type="button" class="botao botao-principal crescer" data-acao="avancar-ciclo">Próxima matéria →</button>`
+        : `<button type="button" class="botao botao-principal crescer" data-acao="estudar-ciclo">${icone('play', 'preenchido')} Estudar agora</button>
+           <button type="button" class="botao botao-suave" data-acao="avancar-ciclo">Pular</button>`}
+    </div>`;
+}
+
+function desenharCicloNaVisaoGeral() {
+  const caixa = buscar('#cartao-ciclo-inicio');
+  if (!itemAtualDoCiclo()) {
+    caixa.innerHTML = `
+      <div class="cartao-cabecalho"><h2>${icone('repetir')} Ciclo de estudos</h2></div>
+      <p class="dica">Estude as matérias em sequência, cada uma com seu tempo, sem precisar decidir o que estudar.</p>
+      <button type="button" class="botao botao-suave largura-total" data-acao="montar-ciclo">Montar meu ciclo</button>`;
+    return;
+  }
+  caixa.innerHTML = `
+    <div class="cartao-cabecalho">
+      <h2>${icone('repetir')} Ciclo de estudos</h2>
+      <button type="button" class="botao-link" data-ir-para-ciclo>Ver ciclo</button>
+    </div>
+    ${blocoItemAtualDoCiclo()}`;
+}
+
+function desenharCiclo() {
+  const caixa = buscar('#cartao-ciclo');
+  const ciclo = dados.ciclo;
+  if (!ciclo.itens.length) {
+    caixa.innerHTML = `<div class="cartao">${blocoVazio('repetir', 'Monte seu ciclo de estudos',
+      'Coloque as matérias em sequência com o tempo de cada uma. O app mostra qual é a próxima e recomeça sozinho quando o ciclo termina.')}
+      <button type="button" class="botao botao-principal largura-total" data-acao="montar-ciclo">Montar meu ciclo</button></div>`;
+    return;
+  }
+  const feitoAtual = minutosNoItemAtual();
+  const feitoNaVolta = totalDoCiclo(ciclo.itens.slice(0, ciclo.posicao)) + Math.min(feitoAtual, itemAtualDoCiclo().minutos);
+  const total = totalDoCiclo();
+  const lista = ciclo.itens.map((item, indice) => {
+    const materia = buscarMateria(item.materiaId);
+    const estado = indice < ciclo.posicao ? 'feito' : indice === ciclo.posicao ? 'atual' : 'proximo';
+    const detalhe = estado === 'feito' ? 'feito ✓' : estado === 'atual' ? `${formatarDuracao(Math.min(feitoAtual, item.minutos))} de ${formatarDuracao(item.minutos)}` : formatarDuracao(item.minutos);
+    return `
+      <li class="item-ciclo ${estado}">
+        <span class="numero-ciclo">${estado === 'feito' ? '✓' : indice + 1}</span>
+        <span class="emoji-materia pequeno" style="background:${materia.cor}40">${materia.emoji}</span>
+        <strong>${protegerTexto(materia.nome)}</strong>
+        <span class="detalhe-ciclo">${detalhe}</span>
+      </li>`;
+  }).join('');
+  caixa.innerHTML = `
+    <div class="cartao">
+      <div class="cartao-cabecalho">
+        <h2>${icone('repetir')} Matéria da vez</h2>
+        <span class="etiqueta-suave">${ciclo.voltas} ${ciclo.voltas === 1 ? 'volta completa' : 'voltas completas'}</span>
+      </div>
+      ${blocoItemAtualDoCiclo()}
+    </div>
+    <div class="cartao">
+      <div class="cartao-cabecalho">
+        <h2>Ordem do ciclo</h2>
+        <button type="button" class="botao-link" data-acao="montar-ciclo">Editar</button>
+      </div>
+      <div class="barra"><i style="width:${total ? Math.round((feitoNaVolta / total) * 100) : 0}%"></i></div>
+      <div class="numeros-barra"><span>Nesta volta: <b>${formatarDuracao(feitoNaVolta)}</b></span><span>Ciclo completo: <b>${formatarDuracao(total)}</b></span></div>
+      <ol class="lista-ciclo">${lista}</ol>
+      <button type="button" class="botao botao-suave largura-total" data-acao="reiniciar-ciclo">${icone('recomecar')} Recomeçar do início</button>
+    </div>`;
+}
+
+function abrirJanelaCiclo() {
+  if (dados.materias.length === 0) {
+    mostrarAviso('Cadastre suas matérias primeiro');
+    return mostrarTela('materias');
+  }
+  cicloEmEdicao = dados.ciclo.itens.map(item => ({ ...item }));
+  if (!cicloEmEdicao.length) preencherCicloComMaterias(false);
+  buscar('#botao-apagar-ciclo').hidden = !dados.ciclo.itens.length;
+  buscar('#erro-ciclo').hidden = true;
+  desenharItensDoCiclo();
+  buscar('#janela-ciclo').showModal();
+}
+
+function preencherCicloComMaterias(redesenhar = true) {
+  cicloEmEdicao = dados.materias.map(materia => ({
+    id: criarId() + materia.id,
+    materiaId: materia.id,
+    // Começa com o tempo proporcional à meta semanal (entre 30 min e 2 h)
+    minutos: Math.min(120, Math.max(30, Math.round((materia.metaSemanalHoras * 60) / 2 / 30) * 30)),
+  }));
+  if (redesenhar) desenharItensDoCiclo();
+}
+
+function desenharItensDoCiclo() {
+  const opcoes = materiaId => dados.materias.map(materia =>
+    `<option value="${materia.id}" ${materia.id === materiaId ? 'selected' : ''}>${materia.emoji} ${protegerTexto(materia.nome)}</option>`).join('');
+  buscar('#itens-ciclo').innerHTML = cicloEmEdicao.length ? cicloEmEdicao.map((item, indice) => `
+    <div class="item-editar-ciclo" data-indice="${indice}">
+      <span class="numero-ciclo">${indice + 1}</span>
+      <select class="entrada-texto" data-campo-ciclo="materiaId" aria-label="Matéria">${opcoes(item.materiaId)}</select>
+      <label class="minutos-ciclo"><input class="entrada-texto" type="number" min="5" max="600" step="5" inputmode="numeric" value="${item.minutos}" data-campo-ciclo="minutos" aria-label="Minutos"><span>min</span></label>
+      <div class="botoes-ordem">
+        <button type="button" data-mover-ciclo="-1" aria-label="Subir" ${indice === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" data-mover-ciclo="1" aria-label="Descer" ${indice === cicloEmEdicao.length - 1 ? 'disabled' : ''}>↓</button>
+        <button type="button" data-remover-item-ciclo aria-label="Remover">✕</button>
+      </div>
+    </div>`).join('') : '<p class="dica centro">Nenhuma matéria no ciclo ainda.</p>';
+  buscar('#total-ciclo').innerHTML = cicloEmEdicao.length
+    ? `Uma volta completa: <b>${formatarDuracao(totalDoCiclo(cicloEmEdicao))}</b> · ${cicloEmEdicao.length} ${cicloEmEdicao.length === 1 ? 'etapa' : 'etapas'}` : '';
+}
+
+function lidarComEdicaoDoCiclo(evento) {
+  const linha = evento.target.closest('[data-indice]');
+  if (!linha) return;
+  const indice = Number(linha.dataset.indice);
+  const campo = evento.target.dataset.campoCiclo;
+  if (evento.type === 'change' && campo) {
+    cicloEmEdicao[indice][campo] = campo === 'minutos' ? Math.round(Number(evento.target.value)) || 0 : evento.target.value;
+    buscar('#total-ciclo').innerHTML = `Uma volta completa: <b>${formatarDuracao(totalDoCiclo(cicloEmEdicao))}</b> · ${cicloEmEdicao.length} ${cicloEmEdicao.length === 1 ? 'etapa' : 'etapas'}`;
+    return;
+  }
+  if (evento.type !== 'click') return;
+  const mover = evento.target.closest('[data-mover-ciclo]');
+  if (mover) {
+    const destino = indice + Number(mover.dataset.moverCiclo);
+    [cicloEmEdicao[indice], cicloEmEdicao[destino]] = [cicloEmEdicao[destino], cicloEmEdicao[indice]];
+    return desenharItensDoCiclo();
+  }
+  if (evento.target.closest('[data-remover-item-ciclo]')) {
+    cicloEmEdicao.splice(indice, 1);
+    desenharItensDoCiclo();
+  }
+}
+
+function adicionarItemAoCiclo() {
+  const ultimo = cicloEmEdicao[cicloEmEdicao.length - 1];
+  const proximaMateria = dados.materias[(ultimo ? dados.materias.findIndex(m => m.id === ultimo.materiaId) + 1 : 0) % dados.materias.length];
+  cicloEmEdicao.push({ id: criarId(), materiaId: proximaMateria.id, minutos: 60 });
+  desenharItensDoCiclo();
+}
+
+function salvarCiclo(evento) {
+  const erro = buscar('#erro-ciclo');
+  const invalido = cicloEmEdicao.find(item => !(item.minutos >= 5 && item.minutos <= 600));
+  if (!cicloEmEdicao.length || invalido) {
+    evento.preventDefault();
+    erro.textContent = !cicloEmEdicao.length ? 'Adicione pelo menos uma matéria.' : 'Cada etapa precisa ter entre 5 e 600 minutos.';
+    erro.hidden = false;
+    return;
+  }
+  // Continua na mesma etapa (se ela ainda existir e for da mesma matéria); senão, volta para o começo
+  const atual = itemAtualDoCiclo();
+  dados.ciclo.itens = cicloEmEdicao.map(item => ({ id: item.id || criarId(), materiaId: item.materiaId, minutos: item.minutos }));
+  const novaPosicao = atual ? dados.ciclo.itens.findIndex(item => item.id === atual.id && item.materiaId === atual.materiaId) : -1;
+  if (novaPosicao >= 0 && dados.ciclo.inicioEm) {
+    dados.ciclo.posicao = novaPosicao;
+  } else {
+    dados.ciclo.posicao = 0;
+    dados.ciclo.inicioEm = Date.now();
+  }
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Ciclo salvo ✓');
+}
+
+async function apagarCiclo() {
+  if (!(await pedirConfirmacao('Apagar o ciclo de estudos? Suas sessões continuam salvas.', 'Apagar'))) return;
+  dados.ciclo = { itens: [], posicao: 0, inicioEm: 0, voltas: 0 };
+  salvarDados();
+  atualizarTudo();
+  buscar('#janela-ciclo').close();
+  mostrarAviso('Ciclo apagado');
+}
+
+/* ---------- Edital verticalizado ---------- */
+let materiaDoEdital = null;
+
+function progressoDoEdital(materias = dados.materias) {
+  const topicos = materias.flatMap(materia => materia.topicos || []);
+  const feitos = topicos.filter(topico => topico.feito).length;
+  return { total: topicos.length, feitos, porcentagem: topicos.length ? Math.round((feitos / topicos.length) * 100) : 0 };
+}
+
+function desenharEdital() {
+  const caixa = buscar('#cartao-edital');
+  if (dados.materias.length === 0) {
+    caixa.innerHTML = `<div class="cartao">${blocoVazio('tarefas', 'Nada por aqui ainda', 'Cadastre suas matérias e depois coloque os assuntos do edital de cada uma.')}</div>`;
+    return;
+  }
+  const geral = progressoDoEdital();
+  const linhas = dados.materias.map(materia => {
+    const progresso = progressoDoEdital([materia]);
+    return `
+      <button type="button" class="linha-edital" data-abrir-edital="${materia.id}">
+        <span class="emoji-materia pequeno" style="background:${materia.cor}40">${materia.emoji}</span>
+        <div class="linha-edital-texto">
+          <div class="linha-edital-topo"><strong>${protegerTexto(materia.nome)}</strong>
+            <span>${progresso.total ? `${progresso.feitos}/${progresso.total} · <b>${progresso.porcentagem}%</b>` : 'Adicionar assuntos'}</span></div>
+          <div class="barra"><i style="width:${progresso.porcentagem}%;background:${materia.cor}"></i></div>
+        </div>
+      </button>`;
+  }).join('');
+  caixa.innerHTML = `
+    <div class="cartao">
+      <div class="cartao-cabecalho"><h2>${icone('tarefas')} Edital verticalizado</h2></div>
+      ${geral.total ? `
+        <div class="barra grossa ${geral.porcentagem === 100 ? 'completa' : ''}"><i style="width:${geral.porcentagem}%"></i></div>
+        <div class="numeros-barra"><span><b>${geral.feitos}</b> de ${geral.total} assuntos estudados</span><span><b>${geral.porcentagem}%</b></span></div>`
+        : '<p class="dica">Toque em uma matéria e cole os assuntos do edital, um por linha. Depois é só ir marcando o que já estudou.</p>'}
+    </div>
+    <div class="cartao lista-edital">${linhas}</div>`;
+}
+
+function abrirJanelaEdital(materiaId) {
+  materiaDoEdital = dados.materias.find(materia => materia.id === materiaId);
+  if (!materiaDoEdital) return;
+  buscar('#formulario-edital').reset();
+  buscar('#titulo-janela-edital').textContent = `${materiaDoEdital.emoji} ${materiaDoEdital.nome}`;
+  desenharTopicosDoEdital();
+  buscar('#janela-edital').showModal();
+}
+
+function desenharTopicosDoEdital() {
+  const topicos = materiaDoEdital.topicos;
+  const progresso = progressoDoEdital([materiaDoEdital]);
+  buscar('#progresso-edital-materia').innerHTML = topicos.length ? `
+    <div class="barra"><i style="width:${progresso.porcentagem}%"></i></div>
+    <div class="numeros-barra" style="margin-bottom:14px"><span><b>${progresso.feitos}</b> de ${progresso.total} estudados</span><span><b>${progresso.porcentagem}%</b></span></div>` : '';
+  buscar('#lista-topicos').innerHTML = topicos.length ? `<p class="grupo-titulo">Assuntos (${topicos.length})</p>` + topicos.map(topico => `
+    <div class="item-topico ${topico.feito ? 'feito' : ''}">
+      <button type="button" class="caixa-marcar ${topico.feito ? 'marcada' : ''}" data-marcar-topico="${topico.id}"
+        aria-label="${topico.feito ? 'Desmarcar' : 'Marcar como estudado'}">${topico.feito ? '✓' : ''}</button>
+      <button type="button" class="item-topico-texto" data-marcar-topico="${topico.id}">
+        <span>${protegerTexto(topico.nome)}</span>
+        ${topico.feito && topico.feitoEm ? `<small>estudado ${quandoFoi(topico.feitoEm).toLowerCase()}</small>` : ''}
+      </button>
+      <button type="button" class="botao-remover" data-remover-topico="${topico.id}" aria-label="Apagar assunto">✕</button>
+    </div>`).join('') : '';
+}
+
+function adicionarTopicos(evento) {
+  evento.preventDefault();
+  const campo = evento.target.novos;
+  const nomes = campo.value.split('\n').map(linha => linha.replace(/^[\s\-•*\d.)]+/, '').trim()).filter(Boolean);
+  if (!nomes.length) return mostrarAviso('Escreva pelo menos um assunto');
+  nomes.forEach((nome, indice) => materiaDoEdital.topicos.push({ id: criarId() + indice, nome: nome.slice(0, 150), feito: false, feitoEm: null }));
+  campo.value = '';
+  salvarDados();
+  atualizarTudo();
+  desenharTopicosDoEdital();
+  mostrarAviso(nomes.length === 1 ? 'Assunto adicionado' : `${nomes.length} assuntos adicionados`);
+}
+
+function marcarTopico(id) {
+  const topico = materiaDoEdital && materiaDoEdital.topicos.find(t => t.id === id);
+  if (!topico) return;
+  topico.feito = !topico.feito;
+  topico.feitoEm = topico.feito ? hojeTexto() : null;
+  salvarDados();
+  atualizarTudo();
+  desenharTopicosDoEdital();
+}
+
+async function removerTopico(id) {
+  if (!(await pedirConfirmacao('Apagar este assunto do edital?', 'Apagar'))) return;
+  materiaDoEdital.topicos = materiaDoEdital.topicos.filter(t => t.id !== id);
+  salvarDados();
+  atualizarTudo();
+  desenharTopicosDoEdital();
+}
+
+/* ---------- Simulados ---------- */
+let simuladoEmEdicao = null;
+
+function porcentagemDoSimulado(simulado) {
+  return simulado.total ? Math.round((simulado.acertos / simulado.total) * 100) : 0;
+}
+
+function desenharSimulados() {
+  const caixa = buscar('#area-simulados');
+  const lista = [...dados.simulados].sort((a, b) => a.data.localeCompare(b.data) || a.criadoEm - b.criadoEm);
+  if (!lista.length) {
+    caixa.innerHTML = `<div class="cartao">${blocoVazio('prova', 'Nada por aqui ainda', 'Registre seus simulados para ver se a sua nota está subindo.')}</div>`;
+    return;
+  }
+  const notas = lista.map(porcentagemDoSimulado);
+  const ultimo = notas[notas.length - 1];
+  const media = Math.round(notas.reduce((a, b) => a + b, 0) / notas.length);
+  const melhor = Math.max(...notas);
+  const diferenca = notas.length > 1 ? ultimo - notas[notas.length - 2] : null;
+  caixa.innerHTML = `
+    <div class="cartoes-numeros">
+      <div class="cartao numero numero-hoje"><span class="numero-rotulo">Último</span><strong>${ultimo}%</strong>
+        <small>${diferenca === null ? 'primeiro simulado' : diferenca > 0 ? `▲ ${diferenca} pontos` : diferenca < 0 ? `▼ ${-diferenca} pontos` : 'igual ao anterior'}</small></div>
+      <div class="cartao numero numero-sequencia"><span class="numero-rotulo">Média</span><strong>${media}%</strong><small>${lista.length} ${lista.length === 1 ? 'simulado' : 'simulados'}</small></div>
+      <div class="cartao numero numero-pendencias"><span class="numero-rotulo">Melhor</span><strong>${melhor}%</strong><small>sua melhor nota</small></div>
+    </div>
+    <div class="cartao">
+      <h2>${icone('tendencia')} Evolução</h2>
+      ${lista.length > 1 ? desenharLinhaDosSimulados(lista) : '<p class="dica sem-margem">Registre mais um simulado para ver o gráfico de evolução.</p>'}
+    </div>
+    <div class="cartao">
+      <h2>Todos os simulados</h2>
+      ${[...lista].reverse().map(simulado => {
+        const nota = porcentagemDoSimulado(simulado);
+        return `
+          <button type="button" class="item-simulado" data-editar-simulado="${simulado.id}">
+            <div><strong>${protegerTexto(simulado.nome)}</strong><small>${formatarDataCurta(simulado.data)} · ${simulado.acertos} de ${simulado.total} questões</small></div>
+            <span class="nota-simulado ${classeDoNivel(nota)}">${nota}%</span>
+          </button>`;
+      }).join('')}
+    </div>`;
+}
+
+function desenharLinhaDosSimulados(lista) {
+  const largura = 340, altura = 180, margemTopo = 22, margemBaixo = 26, margemLados = 22;
+  const alturaUtil = altura - margemTopo - margemBaixo;
+  const passo = (largura - margemLados * 2) / (lista.length - 1);
+  const pontos = lista.map((simulado, indice) => ({
+    x: margemLados + passo * indice,
+    y: margemTopo + alturaUtil * (1 - porcentagemDoSimulado(simulado) / 100),
+    nota: porcentagemDoSimulado(simulado),
+    simulado,
+  }));
+  const mostrarRotulo = indice => lista.length <= 8 || indice === 0 || indice === lista.length - 1 || indice % Math.ceil(lista.length / 6) === 0;
+  const grade = [0, 50, 100].map(valor => {
+    const y = margemTopo + alturaUtil * (1 - valor / 100);
+    return `<line x1="${margemLados}" x2="${largura - margemLados}" y1="${y}" y2="${y}" style="stroke:var(--cor-borda)" stroke-dasharray="${valor ? '3 4' : ''}"/>
+      <text x="2" y="${y + 4}" style="font-size:9px">${valor}</text>`;
+  }).join('');
+  return `
+    <div class="grafico">
+      <svg viewBox="0 0 ${largura} ${altura}" role="img" aria-label="Evolução das notas dos simulados">
+        ${grade}
+        <polyline points="${pontos.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" style="stroke:var(--primaria)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+        ${pontos.map((p, indice) => `
+          <circle cx="${p.x}" cy="${p.y}" r="4" style="fill:var(--cor-cartao);stroke:var(--primaria)" stroke-width="2"><title>${protegerTexto(p.simulado.nome)}: ${p.nota}%</title></circle>
+          ${mostrarRotulo(indice) ? `<text x="${p.x}" y="${p.y - 9}" text-anchor="middle" class="rotulo-valor">${p.nota}%</text>
+          <text x="${p.x}" y="${altura - 8}" text-anchor="middle">${formatarDataCurta(p.simulado.data)}</text>` : ''}`).join('')}
+      </svg>
+    </div>`;
+}
+
+function abrirJanelaSimulado(simulado = null) {
+  simuladoEmEdicao = simulado;
+  const formulario = buscar('#formulario-simulado');
+  formulario.reset();
+  buscar('#erro-simulado').hidden = true;
+  buscar('#titulo-janela-simulado').textContent = simulado ? 'Editar simulado' : 'Registrar simulado';
+  buscar('#botao-excluir-simulado').hidden = !simulado;
+  formulario.nome.value = simulado ? simulado.nome : `Simulado ${dados.simulados.length + 1}`;
+  formulario.total.value = simulado ? simulado.total : '';
+  formulario.acertos.value = simulado ? simulado.acertos : '';
+  formulario.data.value = simulado ? simulado.data : hojeTexto();
+  mostrarPreviaSimulado();
+  buscar('#janela-simulado').showModal();
+}
+
+function mostrarPreviaSimulado() {
+  const formulario = buscar('#formulario-simulado');
+  const total = Number(formulario.total.value), acertos = Number(formulario.acertos.value);
+  buscar('#previa-simulado').innerHTML = total > 0 && acertos >= 0 && acertos <= total
+    ? `Nota: <b>${Math.round((acertos / total) * 100)}%</b> · ${total - acertos} ${total - acertos === 1 ? 'erro' : 'erros'}` : '';
+}
+
+function salvarSimulado(evento) {
+  const formulario = evento.target;
+  const total = Math.round(Number(formulario.total.value));
+  const acertos = Math.round(Number(formulario.acertos.value));
+  if (!(total >= 1) || !(acertos >= 0) || acertos > total) {
+    evento.preventDefault();
+    const erro = buscar('#erro-simulado');
+    erro.textContent = 'O número de acertos não pode ser maior que o total de questões.';
+    erro.hidden = false;
+    return;
+  }
+  const simulado = {
+    id: simuladoEmEdicao ? simuladoEmEdicao.id : criarId(),
+    nome: formulario.nome.value.trim(),
+    data: formulario.data.value || hojeTexto(),
+    total, acertos,
+    criadoEm: simuladoEmEdicao ? simuladoEmEdicao.criadoEm : Date.now(),
+  };
+  if (simuladoEmEdicao) dados.simulados[dados.simulados.findIndex(s => s.id === simulado.id)] = simulado;
+  else dados.simulados.push(simulado);
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso(simuladoEmEdicao ? 'Simulado atualizado ✓' : `Simulado salvo: ${porcentagemDoSimulado(simulado)}%`);
+}
+
+async function excluirSimulado() {
+  if (!simuladoEmEdicao) return;
+  if (!(await pedirConfirmacao(`Excluir "${simuladoEmEdicao.nome}"?`))) return;
+  dados.simulados = dados.simulados.filter(s => s.id !== simuladoEmEdicao.id);
+  salvarDados();
+  atualizarTudo();
+  buscar('#janela-simulado').close();
+  mostrarAviso('Simulado excluído');
+}
+
+/* ---------- Tempo por tipo de estudo ---------- */
+let periodoTempo = '30';
+
+function desenharTempo() {
+  const caixa = buscar('#area-tempo');
+  const limite = periodoTempo === 'tudo' ? '' : dataParaTexto(somarDias(textoParaData(hojeTexto()), -(Number(periodoTempo) - 1)));
+  const sessoes = dados.sessoes.filter(sessao => !limite || sessao.data >= limite);
+  if (!sessoes.length) {
+    caixa.innerHTML = `<div class="cartao">${blocoVazio('ampulheta', 'Nada por aqui ainda', 'Suas horas de estudo aparecem aqui, separadas por tipo e por matéria.')}</div>`;
+    return;
+  }
+  const total = somarMinutos(sessoes);
+  const dias = new Set(sessoes.map(sessao => sessao.data)).size;
+  const paginas = sessoes.reduce((soma, sessao) => soma + (Number(sessao.paginas) || 0), 0);
+  const barras = grupos => {
+    const maior = Math.max(...grupos.map(g => g.minutos));
+    return grupos.filter(g => g.minutos > 0).sort((a, b) => b.minutos - a.minutos).map(g => `
+      <div class="linha-tempo">
+        <span class="linha-tempo-nome">${g.nome}</span>
+        <div class="barra"><i style="width:${(g.minutos / maior) * 100}%;${g.cor ? `background:${g.cor}` : ''}"></i></div>
+        <span class="linha-tempo-valor">${formatarDuracao(g.minutos)} <small>${Math.round((g.minutos / total) * 100)}%</small></span>
+      </div>`).join('');
+  };
+  const porTipo = [...TIPOS_ESTUDO, { id: '', nome: 'Sem tipo' }].map(tipo => ({
+    nome: tipo.nome,
+    minutos: somarMinutos(sessoes.filter(sessao => (sessao.tipo || '') === tipo.id)),
+  }));
+  const porMateria = dados.materias.map(materia => ({
+    nome: `${materia.emoji} ${protegerTexto(materia.nome)}`,
+    cor: materia.cor,
+    minutos: somarMinutos(sessoes.filter(sessao => sessao.materiaId === materia.id)),
+  }));
+  caixa.innerHTML = `
+    <div class="cartoes-numeros">
+      <div class="cartao numero numero-hoje"><span class="numero-rotulo">Total</span><strong>${formatarDuracao(total)}</strong><small>${sessoes.length} sessões</small></div>
+      <div class="cartao numero numero-sequencia"><span class="numero-rotulo">Média</span><strong>${formatarDuracao(total / dias)}</strong><small>por dia estudado</small></div>
+      <div class="cartao numero numero-pendencias"><span class="numero-rotulo">Páginas</span><strong>${paginas}</strong><small>páginas lidas</small></div>
+    </div>
+    <div class="grade-duas-colunas">
+      <div class="cartao"><h2>Por tipo de estudo</h2>${barras(porTipo)}</div>
+      <div class="cartao"><h2>Por matéria</h2>${barras(porMateria)}</div>
+    </div>`;
+}
+
+/* ---------- Calendário de estudos ---------- */
+let visaoDoMes = 'grafico';
+
+function escolherVisaoDoMes(visao) {
+  visaoDoMes = visao;
+  buscarTodos('[data-visao-mes]').forEach(botao => botao.classList.toggle('ativo', botao.dataset.visaoMes === visao));
+  buscar('#grafico-mes').hidden = visao !== 'grafico';
+  buscar('#calendario-mes').hidden = visao !== 'calendario';
+  if (visao === 'calendario') desenharCalendarioDoMes(); else desenharGraficoDoMes();
+}
+
+function desenharCalendarioDoMes() {
+  if (visaoDoMes !== 'calendario') return;
+  const hoje = textoParaData(hojeTexto());
+  if (!mesDoGrafico) mesDoGrafico = { ano: hoje.getFullYear(), mes: hoje.getMonth() };
+  const { ano, mes } = mesDoGrafico;
+  const diasNoMes = new Date(ano, mes + 1, 0).getDate();
+  const primeiroDiaDaSemana = new Date(ano, mes, 1).getDay();
+  const metaDiaria = metaSemanalMinutos() / 7;
+  const minutosDoMes = [];
+  for (let dia = 1; dia <= diasNoMes; dia++) minutosDoMes.push(minutosNoDia(dataParaTexto(new Date(ano, mes, dia))));
+  const referencia = metaDiaria > 0 ? metaDiaria : Math.max(...minutosDoMes, 1);
+  const nivel = minutos => minutos <= 0 ? 0 : minutos < referencia * 0.5 ? 1 : minutos < referencia ? 2 : 3;
+
+  const celulas = [];
+  for (let vazio = 0; vazio < primeiroDiaDaSemana; vazio++) celulas.push('<span class="dia-calendario vazio"></span>');
+  minutosDoMes.forEach((minutos, indice) => {
+    const data = dataParaTexto(new Date(ano, mes, indice + 1));
+    const ehHoje = data === hojeTexto();
+    const futuro = data > hojeTexto();
+    celulas.push(`
+      <button type="button" class="dia-calendario nivel-${nivel(minutos)} ${ehHoje ? 'hoje' : ''} ${futuro ? 'futuro' : ''}" data-dia-calendario="${data}" ${futuro ? 'disabled' : ''}
+        aria-label="${formatarDataCurta(data)}: ${minutos ? formatarDuracao(minutos) : 'sem estudo'}">
+        <span>${indice + 1}</span>${minutos ? `<small>${formatarDuracaoCurta(minutos)}</small>` : ''}
+      </button>`);
+  });
+  const diasEstudados = minutosDoMes.filter(m => m > 0).length;
+  const total = minutosDoMes.reduce((a, b) => a + b, 0);
+  buscar('#calendario-mes').innerHTML = `
+    <div class="calendario">
+      ${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(letra => `<span class="dia-semana">${letra}</span>`).join('')}
+      ${celulas.join('')}
+    </div>
+    <div class="legenda-calendario">
+      <span><i class="nivel-0"></i>sem estudo</span><span><i class="nivel-1"></i>pouco</span><span><i class="nivel-2"></i>bom</span><span><i class="nivel-3"></i>${metaDiaria > 0 ? 'meta batida' : 'muito'}</span>
+    </div>
+    <p class="dica centro">Estudou em <b>${diasEstudados}</b> ${diasEstudados === 1 ? 'dia' : 'dias'} deste mês · total de <b>${formatarDuracao(total)}</b></p>`;
+}
+
+function mostrarDiaDoCalendario(data) {
+  const sessoes = dados.sessoes.filter(sessao => sessao.data === data);
+  if (!sessoes.length) return mostrarAviso(`${formatarDataCurta(data)}: nenhum estudo registrado`);
+  const porMateria = dados.materias
+    .map(materia => ({ materia, minutos: somarMinutos(sessoes.filter(s => s.materiaId === materia.id)) }))
+    .filter(item => item.minutos > 0)
+    .map(item => `${item.materia.emoji} ${formatarDuracaoCurta(item.minutos)}`);
+  mostrarAviso(`${formatarDataCurta(data)}: ${formatarDuracao(somarMinutos(sessoes))} · ${porMateria.join(' ')}`);
+}
+
+/* ---------- Alarme e notificações ----------
+   O alarme toca e vibra quando o foco ou a pausa terminam. Com as
+   notificações ligadas, o aviso também aparece fora do app (com o app
+   aberto em segundo plano). */
+const CHAVE_NOTIFICACOES = 'meus-estudos-notificacoes';
+const CHAVE_AVISO_REVISOES = 'meus-estudos-aviso-revisoes';
+
+function notificacoesLigadas() {
+  return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem(CHAVE_NOTIFICACOES) === 'sim';
+}
+
+function desenharAreaNotificacoes() {
+  const area = buscar('#area-notificacoes');
+  const suporta = 'Notification' in window;
+  let conteudo = '<p class="dica">Quando o foco ou a pausa terminam, o app toca um alarme e vibra o celular.</p>';
+  if (!suporta) {
+    conteudo += '<p class="dica sem-margem">Este navegador não mostra notificações. No iPhone, instale o app na tela de início para ativar.</p>';
+  } else if (Notification.permission === 'denied') {
+    conteudo += '<p class="dica sem-margem">As notificações estão bloqueadas. Para liberar, toque no cadeado ao lado do endereço do site → Permissões → Notificações.</p>';
+  } else if (notificacoesLigadas()) {
+    conteudo += `<p class="instalado">${icone('check')} Notificações ligadas</p>
+      <p class="dica">Você recebe um aviso quando o foco terminar, mesmo usando outro app (com o Meus Estudos aberto em segundo plano).</p>
+      <button type="button" class="botao botao-suave largura-total" data-acao="desligar-notificacoes">Desligar notificações</button>`;
+  } else {
+    conteudo += `<button type="button" class="botao botao-principal largura-total" data-acao="ligar-notificacoes">${icone('sino')} Ligar notificações</button>`;
+  }
+  conteudo += '<button type="button" class="botao botao-suave largura-total" data-acao="testar-alarme" style="margin-top:8px">Testar alarme</button>';
+  area.innerHTML = conteudo;
+}
+
+async function ligarNotificacoes() {
+  try {
+    const resposta = await Notification.requestPermission();
+    if (resposta === 'granted') {
+      localStorage.setItem(CHAVE_NOTIFICACOES, 'sim');
+      notificar('Notificações ligadas', 'Você vai receber um aviso quando o foco terminar.', true);
+      mostrarAviso('Notificações ligadas ✓');
+    } else {
+      mostrarAviso('Permissão não concedida');
+    }
+  } catch { mostrarAviso('Não foi possível ligar as notificações'); }
+  desenharAreaNotificacoes();
+}
+
+function desligarNotificacoes() {
+  localStorage.setItem(CHAVE_NOTIFICACOES, 'nao');
+  desenharAreaNotificacoes();
+  mostrarAviso('Notificações desligadas');
+}
+
+// Mostra a notificação só quando o app não está na frente (ou se "sempre" for true)
+function notificar(titulo, texto, sempre = false) {
+  if (!notificacoesLigadas()) return;
+  if (!sempre && document.visibilityState === 'visible') return;
+  const opcoes = { body: texto, icon: 'icones/icone-192.png', badge: 'icones/icone-192.png', tag: 'meus-estudos', renotify: true, vibrate: [300, 150, 300] };
+  if (registroDoServiceWorker && registroDoServiceWorker.showNotification) {
+    registroDoServiceWorker.showNotification(titulo, opcoes).catch(() => {});
+  } else {
+    try { new Notification(titulo, opcoes); } catch { /* sem notificação */ }
+  }
+}
+
+function tocarAlarme() {
+  tocarSom();
+  setTimeout(tocarSom, 900);
+  setTimeout(tocarSom, 1800);
+  if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
+}
+
+// Ao abrir o app (uma vez por dia), lembra das revisões do dia
+function lembrarRevisoesDoDia() {
+  const quantidade = revisoesParaFazer().length;
+  if (!quantidade || dados.exemplo || localStorage.getItem(CHAVE_AVISO_REVISOES) === hojeTexto()) return;
+  localStorage.setItem(CHAVE_AVISO_REVISOES, hojeTexto());
+  setTimeout(() => mostrarAviso(`Você tem ${quantidade} ${quantidade === 1 ? 'revisão' : 'revisões'} para fazer hoje`), 1200);
+}
+
+
+/* =========================================================
    8. DADOS DE EXEMPLO
    ========================================================= */
 
@@ -2079,11 +2861,20 @@ async function carregarDadosDeExemplo() {
     salvarCronometro();
   }
 
+  // Assuntos do edital: os primeiros "feitos" de cada lista já vêm marcados
+  const edital = (prefixo, nomes, feitos) => nomes.map((nome, indice) => ({
+    id: `${prefixo}-t${indice}`, nome, feito: indice < feitos,
+    feitoEm: indice < feitos ? dataParaTexto(somarDias(textoParaData(hojeTexto()), -(feitos - indice) * 3)) : null,
+  }));
   const materias = [
-    { id: 'mat', nome: 'Matemática', emoji: '📐', cor: '#5b7db1', metaSemanalHoras: 5 },
-    { id: 'bio', nome: 'Biologia', emoji: '🧬', cor: '#4f9a86', metaSemanalHoras: 3 },
-    { id: 'ing', nome: 'Inglês', emoji: '🗣️', cor: '#4f97b5', metaSemanalHoras: 2.5 },
-    { id: 'red', nome: 'Redação', emoji: '✍️', cor: '#c28a4e', metaSemanalHoras: 2 },
+    { id: 'mat', nome: 'Matemática', emoji: '📐', cor: '#5b7db1', metaSemanalHoras: 5, topicos: edital('mat',
+      ['Conjuntos', 'Funções do 1º grau', 'Funções do 2º grau', 'Geometria plana', 'Porcentagem', 'Juros simples e compostos', 'Probabilidade', 'Estatística básica'], 4) },
+    { id: 'bio', nome: 'Biologia', emoji: '🧬', cor: '#4f9a86', metaSemanalHoras: 3, topicos: edital('bio',
+      ['Citologia', 'Genética: Leis de Mendel', 'Evolução', 'Ecologia', 'Fisiologia humana'], 2) },
+    { id: 'ing', nome: 'Inglês', emoji: '🗣️', cor: '#4f97b5', metaSemanalHoras: 2.5, topicos: edital('ing',
+      ['Interpretação de texto', 'Past Simple', 'Present Perfect', 'Falsos cognatos'], 3) },
+    { id: 'red', nome: 'Redação', emoji: '✍️', cor: '#c28a4e', metaSemanalHoras: 2, topicos: edital('red',
+      ['Estrutura do texto dissertativo', 'Proposta de intervenção', 'Coesão e coerência'], 1) },
   ];
 
   // Gerador "aleatório" que sempre dá o mesmo resultado
@@ -2106,6 +2897,7 @@ async function carregarDadosDeExemplo() {
         data,
         criadaEm: Date.now() - diasAtras * 86400000 + i * 1000,
         origem: aleatorio() < 0.8 ? 'cronometro' : 'manual',
+        tipo: escolher(['teoria', 'teoria', 'questoes', 'questoes', 'revisao', 'videoaula', 'leitura']),
       });
     }
   }
@@ -2150,7 +2942,24 @@ async function carregarDadosDeExemplo() {
   ].map(([moduloId, materiaId, diasAtras, feitas, acertos], indice) =>
     ({ id: criarId() + 'q' + indice, moduloId, materiaId, data: prazo(diasAtras), feitas, acertos, criadoEm: Date.now() + indice }));
 
-  dados = { materias, sessoes, tarefas, modulos, questoes, metaSemanalTotalHoras: 15, exemplo: true };
+  // Ciclo de estudos: começou há pouco, já com 30 min de Biologia
+  const ciclo = {
+    itens: [
+      { id: 'c1', materiaId: 'mat', minutos: 90 }, { id: 'c2', materiaId: 'bio', minutos: 60 },
+      { id: 'c3', materiaId: 'ing', minutos: 45 }, { id: 'c4', materiaId: 'mat', minutos: 60 },
+      { id: 'c5', materiaId: 'red', minutos: 60 },
+    ],
+    posicao: 1, inicioEm: Date.now() - 3600000, voltas: 3,
+  };
+  sessoes.push({ id: criarId() + 'ciclo', materiaId: 'bio', minutos: 30, data: hojeTexto(), criadaEm: Date.now() - 1800000, origem: 'cronometro', tipo: 'teoria' });
+
+  const simulados = [[-40, 'Simulado 1', 90, 51], [-30, 'Simulado 2', 90, 56], [-21, 'Simulado 3', 90, 54], [-12, 'Simulado 4', 90, 63], [-4, 'Simulado 5', 90, 68]]
+    .map(([dias, nome, total, acertos], indice) => ({ id: 'sim' + indice, nome, data: prazo(dias), total, acertos, criadoEm: indice }));
+
+  dados = {
+    materias, sessoes, tarefas, modulos, questoes, metaSemanalTotalHoras: 15, exemplo: true,
+    ciclo, simulados, prova: { nome: 'ENEM', data: prazo(87) },
+  };
   cronometro.materiaId = 'mat';
   salvarDados();
   salvarCronometro();
@@ -2203,7 +3012,40 @@ buscarTodos('.filtro-periodo').forEach(botao => botao.addEventListener('click', 
   buscarTodos('.filtro-periodo').forEach(outro => outro.classList.toggle('ativo', outro === botao));
   desenharDesempenho();
 }));
-buscarTodos('.subaba').forEach(botao => botao.addEventListener('click', () => mostrarSubtelaTarefas(botao.dataset.subtela)));
+buscarTodos('#tela-tarefas .subaba').forEach(botao => botao.addEventListener('click', () => mostrarSubtelaTarefas(botao.dataset.subtela)));
+
+// Partes das telas Matérias (lista, ciclo, edital) e Desempenho (questões, simulados, tempo)
+function mostrarParte(tela, nome) {
+  buscarTodos(`[data-sub-${tela}]`).forEach(botao => {
+    const parte = botao.getAttribute(`data-sub-${tela}`);
+    botao.classList.toggle('ativa', parte === nome);
+    buscar(`#sub-${tela}-${parte}`).hidden = parte !== nome;
+  });
+}
+['materias', 'desempenho'].forEach(tela => buscarTodos(`[data-sub-${tela}]`).forEach(botao =>
+  botao.addEventListener('click', () => mostrarParte(tela, botao.getAttribute(`data-sub-${tela}`)))));
+buscarTodos('.filtro-tempo').forEach(botao => botao.addEventListener('click', () => {
+  periodoTempo = botao.dataset.periodoTempo;
+  buscarTodos('.filtro-tempo').forEach(outro => outro.classList.toggle('ativo', outro === botao));
+  desenharTempo();
+}));
+buscarTodos('[data-visao-mes]').forEach(botao => botao.addEventListener('click', () => escolherVisaoDoMes(botao.dataset.visaoMes)));
+buscar('#campo-tipo-foco').addEventListener('change', evento => {
+  cronometro.tipo = evento.target.value;
+  salvarCronometro();
+});
+
+// Prova, ciclo, edital e simulados
+buscar('#formulario-prova').addEventListener('submit', salvarProva);
+buscar('#botao-excluir-prova').addEventListener('click', removerProva);
+buscar('#formulario-ciclo').addEventListener('submit', salvarCiclo);
+buscar('#itens-ciclo').addEventListener('change', lidarComEdicaoDoCiclo);
+buscar('#itens-ciclo').addEventListener('click', lidarComEdicaoDoCiclo);
+buscar('#botao-apagar-ciclo').addEventListener('click', apagarCiclo);
+buscar('#formulario-edital').addEventListener('submit', adicionarTopicos);
+buscar('#formulario-simulado').addEventListener('submit', salvarSimulado);
+buscar('#formulario-simulado').addEventListener('input', mostrarPreviaSimulado);
+buscar('#botao-excluir-simulado').addEventListener('click', excluirSimulado);
 
 // Cronômetro
 buscar('#botao-iniciar').addEventListener('click', iniciarOuPausar);
@@ -2262,6 +3104,28 @@ document.addEventListener('click', evento => {
   if (opcaoTema) return escolherTema(opcaoTema.dataset.escolherTema);
 
   if (alvo.closest('[data-acao="instalar"]')) return instalarApp();
+  if (alvo.closest('[data-acao="editar-prova"]')) return abrirJanelaProva();
+  if (alvo.closest('[data-acao="montar-ciclo"]')) return abrirJanelaCiclo();
+  if (alvo.closest('[data-acao="adicionar-item-ciclo"]')) return adicionarItemAoCiclo();
+  if (alvo.closest('[data-acao="preencher-ciclo"]')) return preencherCicloComMaterias();
+  if (alvo.closest('[data-acao="avancar-ciclo"]')) return avancarCiclo();
+  if (alvo.closest('[data-acao="estudar-ciclo"]')) return estudarItemDoCiclo();
+  if (alvo.closest('[data-acao="reiniciar-ciclo"]')) return reiniciarCiclo();
+  if (alvo.closest('[data-ir-para-ciclo]')) { mostrarTela('materias'); return mostrarParte('materias', 'ciclo'); }
+  if (alvo.closest('[data-acao="novo-simulado"]')) return abrirJanelaSimulado();
+  if (alvo.closest('[data-acao="ligar-notificacoes"]')) return ligarNotificacoes();
+  if (alvo.closest('[data-acao="desligar-notificacoes"]')) return desligarNotificacoes();
+  if (alvo.closest('[data-acao="testar-alarme"]')) { tocarAlarme(); return notificar('Alarme do Meus Estudos', 'É assim que você será avisado.', true); }
+  const editarSimulado = alvo.closest('[data-editar-simulado]');
+  if (editarSimulado) return abrirJanelaSimulado(dados.simulados.find(s => s.id === editarSimulado.dataset.editarSimulado));
+  const abrirEdital = alvo.closest('[data-abrir-edital]');
+  if (abrirEdital) return abrirJanelaEdital(abrirEdital.dataset.abrirEdital);
+  const marcarTopicoBotao = alvo.closest('[data-marcar-topico]');
+  if (marcarTopicoBotao) return marcarTopico(marcarTopicoBotao.dataset.marcarTopico);
+  const removerTopicoBotao = alvo.closest('[data-remover-topico]');
+  if (removerTopicoBotao) return removerTopico(removerTopicoBotao.dataset.removerTopico);
+  const diaCalendario = alvo.closest('[data-dia-calendario]');
+  if (diaCalendario) return mostrarDiaDoCalendario(diaCalendario.dataset.diaCalendario);
   if (alvo.closest('[data-acao="atualizar-app"]')) return atualizarApp();
   if (alvo.closest('[data-acao="procurar-atualizacao"]')) return procurarAtualizacao();
   if (alvo.closest('[data-acao="fechar-barra-atualizacao"]')) { buscar('#barra-atualizacao').hidden = true; return; }
@@ -2324,5 +3188,6 @@ window.addEventListener('storage', evento => {
 
 // Começa o app!
 atualizarTudo();
+lembrarRevisoesDoDia();
 verificarCronometro();                    // caso a fase tenha acabado com a página fechada
 setInterval(verificarCronometro, 250);    // confere o cronômetro 4 vezes por segundo
