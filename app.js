@@ -38,7 +38,6 @@ const CHAVE_TEMA = 'meus-estudos-tema';
 const CHAVE_ULTIMO_BACKUP = 'meus-estudos-ultimo-backup';
 const DIAS_PARA_LEMBRAR_BACKUP = 14;
 
-const NOMES_TIPO_TAREFA = { tarefa: 'Tarefa', prova: 'Prova', entrega: 'Entrega' };
 
 // Revisão espaçada: dias depois de terminar o módulo.
 // Depois da última da lista, as revisões continuam a cada INTERVALO_REVISAO_CONTINUA dias.
@@ -1066,7 +1065,7 @@ function desenharItemTarefa(tarefa, comAnotacao = false) {
         aria-label="${tarefa.concluida ? 'Marcar como pendente' : 'Marcar como concluída'}">${tarefa.concluida ? '✓' : ''}</button>
       <button class="item-tarefa-texto" data-editar-tarefa="${tarefa.id}">
         <strong>${protegerTexto(tarefa.titulo)}</strong>
-        <small>${NOMES_TIPO_TAREFA[tarefa.tipo]} · ${materia.emoji} ${protegerTexto(materia.nome)} · ${tarefa.concluida && tarefa.concluidaEm
+        <small>${materia.emoji} ${protegerTexto(materia.nome)} · ${tarefa.concluida && tarefa.concluidaEm
           ? `concluída em ${formatarDataCurta(dataParaTexto(new Date(tarefa.concluidaEm)))}` : formatarDataCurta(tarefa.prazo)}</small>
       </button>
       <span class="selo ${selo.classe}">${selo.texto}</span>
@@ -1254,9 +1253,9 @@ function desenharTarefas() {
 
   if (lista.length === 0) {
     const textos = {
-      pendentes: dados.tarefas.length ? 'Nenhuma pendência. Aproveite!' : 'Cadastre tarefas, provas e entregas com o prazo de cada uma.',
+      pendentes: dados.tarefas.length ? 'Nenhuma pendência. Aproveite!' : 'Cadastre suas tarefas com o prazo de cada uma.',
       concluidas: 'Quando você concluir uma tarefa, ela aparece aqui.',
-      todas: 'Cadastre tarefas, provas e entregas com o prazo de cada uma.',
+      todas: 'Cadastre suas tarefas com o prazo de cada uma.',
     };
     caixa.innerHTML = `<div class="cartao">${blocoVazio('tarefas', 'Nada por aqui ainda', textos[filtroTarefas])}</div>`;
     return;
@@ -1623,9 +1622,8 @@ function abrirJanelaTarefa(tarefa = null) {
   tarefaEmEdicao = tarefa;
   const formulario = buscar('#formulario-tarefa');
   formulario.reset();
-  buscar('#titulo-janela-tarefa').textContent = tarefa ? 'Editar' : 'Nova tarefa, prova ou entrega';
+  buscar('#titulo-janela-tarefa').textContent = tarefa ? 'Editar tarefa' : 'Nova tarefa';
   buscar('#botao-excluir-tarefa').hidden = !tarefa;
-  formulario.tipo.value = tarefa ? tarefa.tipo : 'tarefa';
   formulario.titulo.value = tarefa ? tarefa.titulo : '';
   formulario.materia.value = tarefa ? tarefa.materiaId : dados.materias[0].id;
   formulario.prazo.value = tarefa ? tarefa.prazo : dataParaTexto(somarDias(new Date(), 1));
@@ -1652,7 +1650,7 @@ function salvarTarefa(evento) {
   const tarefa = {
     id: tarefaEmEdicao ? tarefaEmEdicao.id : criarId(),
     titulo: formulario.titulo.value.trim(),
-    tipo: formulario.tipo.value,
+    tipo: 'tarefa',
     materiaId: formulario.materia.value,
     prazo: formulario.prazo.value,
     concluida: tarefaEmEdicao ? tarefaEmEdicao.concluida : false,

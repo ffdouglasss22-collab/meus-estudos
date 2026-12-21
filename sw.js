@@ -7,7 +7,7 @@
    IMPORTANTE: quando lançar uma atualização do app, mude o
    número da VERSAO abaixo (v1 → v2) para todo mundo receber.
    ========================================================= */
-const VERSAO = 'meus-estudos-v2';
+const VERSAO = 'meus-estudos-v3';
 
 const ARQUIVOS_DO_APP = [
   './',

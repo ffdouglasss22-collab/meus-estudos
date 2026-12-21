@@ -275,7 +275,7 @@
     <section id="tela-tarefas" class="tela">
       <!-- Duas partes: tarefas/provas e revisões -->
       <div class="subabas" role="group" aria-label="Escolher lista">
-        <button class="subaba ativa" data-subtela="lista"><svg class="icone" aria-hidden="true"><use href="#i-tarefas"/></svg> Tarefas e provas</button>
+        <button class="subaba ativa" data-subtela="lista"><svg class="icone" aria-hidden="true"><use href="#i-tarefas"/></svg> Tarefas</button>
         <button class="subaba" data-subtela="revisoes"><svg class="icone" aria-hidden="true"><use href="#i-repetir"/></svg> Revisões <span id="contador-revisoes" class="contador" hidden></span></button>
       </div>
 
@@ -416,14 +416,6 @@
       <div class="janela-cabecalho">
         <h2 id="titulo-janela-tarefa">Nova tarefa</h2>
         <button type="button" class="botao-fechar" data-fechar aria-label="Fechar">✕</button>
-      </div>
-      <div class="seletor-tipo">
-        <input type="radio" name="tipo" id="tipo-tarefa" value="tarefa" checked>
-        <label for="tipo-tarefa">Tarefa</label>
-        <input type="radio" name="tipo" id="tipo-prova" value="prova">
-        <label for="tipo-prova">Prova</label>
-        <input type="radio" name="tipo" id="tipo-entrega" value="entrega">
-        <label for="tipo-entrega">Entrega</label>
       </div>
       <label class="campo">
         <span>O que precisa ser feito</span>
