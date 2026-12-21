@@ -1,0 +1,2171 @@
+/* =========================================================
+   Meus Estudos — lógica do app
+   ---------------------------------------------------------
+   Organização deste arquivo:
+     1. Configurações (modos do pomodoro, emojis, cores)
+     2. Dados: carregar e salvar no localStorage
+     3. Funções de ajuda (datas, durações, avisos)
+     4. Cálculos (tempo estudado, sequência, prazos)
+     5. Cronômetro (pomodoro)
+     6. Desenho das telas
+     7. Janelas e formulários
+     8. Dados de exemplo
+     9. Eventos e inicialização
+   ========================================================= */
+
+
+/* =========================================================
+   1. CONFIGURAÇÕES
+   ========================================================= */
+
+const CHAVE_DADOS = 'meus-estudos-dados';
+const CHAVE_CRONOMETRO = 'meus-estudos-cronometro';
+const TITULO_ORIGINAL = document.title;
+
+// Modos do pomodoro: minutos de foco e de pausa
+const MODOS_POMODORO = [
+  { id: '25-5', foco: 25, pausa: 5, nome: 'Clássico' },
+  { id: '50-10', foco: 50, pausa: 10, nome: 'Longo' },
+  { id: '15-3', foco: 15, pausa: 3, nome: 'Curto' },
+];
+
+const EMOJIS_MATERIA = ['📐', '🧮', '🧬', '🧪', '⚛️', '🌍', '📜', '🗣️', '✍️', '📚', '💻', '🎨', '🎵', '🏛️', '🧠', '📊'];
+// Cores sóbrias que funcionam no tema claro e no escuro
+const CORES_MATERIA = ['#5b7db1', '#4f9a86', '#c28a4e', '#9a6fb0', '#c46a6a', '#b59a3c', '#4f97b5', '#7d8796'];
+// Cores antigas (versão pastel) → cores novas, para quem já tinha matérias salvas
+const CORES_ANTIGAS = ['#b9a7f0', '#8fdcbf', '#f8b98f', '#f4a5c0', '#93c9f0', '#f3d27a', '#c7a6e6', '#9ad7e0'];
+const CHAVE_TEMA = 'meus-estudos-tema';
+const CHAVE_ULTIMO_BACKUP = 'meus-estudos-ultimo-backup';
+const DIAS_PARA_LEMBRAR_BACKUP = 14;
+
+const NOMES_TIPO_TAREFA = { tarefa: 'Tarefa', prova: 'Prova', entrega: 'Entrega' };
+
+// Revisão espaçada: dias depois de terminar o módulo.
+// Depois da última da lista, as revisões continuam a cada INTERVALO_REVISAO_CONTINUA dias.
+const DIAS_DAS_REVISOES = [1, 7, 15, 30];
+const INTERVALO_REVISAO_CONTINUA = 30;
+
+
+/* =========================================================
+   2. DADOS (localStorage)
+   ========================================================= */
+
+function criarDadosVazios() {
+  return {
+    materias: [], // { id, nome, emoji, cor, metaSemanalHoras }
+    sessoes: [],  // { id, materiaId, minutos, data: 'AAAA-MM-DD', criadaEm, origem: 'cronometro' | 'manual' }
+    tarefas: [],  // { id, titulo, tipo, materiaId, prazo: 'AAAA-MM-DD', concluida, concluidaEm, anotacoes: [{ id, data, pagina, texto, criadaEm }] }
+    modulos: [],  // { id, nome, materiaId, concluidoEm: 'AAAA-MM-DD', revisoesFeitas: ['AAAA-MM-DD', ...] }
+    questoes: [], // { id, materiaId, moduloId (ou ''), data: 'AAAA-MM-DD', feitas, acertos }  (erros = feitas - acertos)
+    metaSemanalTotalHoras: 0, // quantas horas quer estudar na semana (0 = usa a soma das matérias)
+  };
+}
+
+// Garante que os dados tenham todos os campos (dados antigos ou vindos de um backup)
+function normalizarDados(salvo) {
+    return {
+      materias: (salvo.materias || []).map(materia => {
+        const posicao = CORES_ANTIGAS.indexOf(materia.cor);
+        return posicao >= 0 ? { ...materia, cor: CORES_MATERIA[posicao] } : materia;
+      }),
+      sessoes: salvo.sessoes || [],
+      tarefas: (salvo.tarefas || []).map(tarefa => ({ ...tarefa, anotacoes: tarefa.anotacoes || [] })),
+      modulos: salvo.modulos || [],
+      questoes: salvo.questoes || [],
+      metaSemanalTotalHoras: Number(salvo.metaSemanalTotalHoras) || 0,
+      exemplo: salvo.exemplo === true, // true enquanto o app mostra os dados de exemplo
+    };
+}
+
+function carregarDados() {
+  try {
+    const salvo = JSON.parse(localStorage.getItem(CHAVE_DADOS));
+    if (!salvo) return criarDadosVazios();
+    return normalizarDados(salvo);
+  } catch (erro) {
+    console.warn('Não foi possível ler os dados:', erro);
+    return criarDadosVazios();
+  }
+}
+
+function salvarDados() {
+  try { localStorage.setItem(CHAVE_DADOS, JSON.stringify(dados)); }
+  catch (erro) { mostrarAviso('Não foi possível salvar'); }
+}
+
+// O cronômetro fica salvo separado, para continuar mesmo se a página recarregar
+function criarCronometroParado() {
+  return {
+    fase: 'parado',     // 'parado' | 'foco' | 'pausa'
+    rodando: false,     // true = contando; false = pausado ou parado
+    terminaEm: 0,       // horário (em milissegundos) em que a fase acaba, quando está rodando
+    restanteMs: 0,      // quanto falta, quando está pausado
+    duracaoMs: 0,       // duração total da fase atual
+    materiaId: '',
+    modoId: MODOS_POMODORO[0].id,
+  };
+}
+function carregarCronometro() {
+  try {
+    const salvo = JSON.parse(localStorage.getItem(CHAVE_CRONOMETRO));
+    return salvo ? { ...criarCronometroParado(), ...salvo } : criarCronometroParado();
+  } catch { return criarCronometroParado(); }
+}
+function salvarCronometro() {
+  try { localStorage.setItem(CHAVE_CRONOMETRO, JSON.stringify(cronometro)); } catch {}
+}
+
+// Estado do app
+let dados = carregarDados();
+let cronometro = carregarCronometro();
+let filtroTarefas = 'pendentes';
+let materiaEmEdicao = null;
+let tarefaEmEdicao = null;
+let tarefaDaAnotacao = null;
+let mesDoGrafico = null; // { ano, mes } do gráfico mensal (null = mês atual) // tarefa cuja janela de anotação está aberta
+let moduloEmEdicao = null;
+let subtelaTarefas = 'lista'; // 'lista' ou 'revisoes'
+let periodoDesempenho = 'tudo'; // 'tudo', '30' ou '7' (dias)
+let emojiEscolhido = EMOJIS_MATERIA[0];
+let corEscolhida = CORES_MATERIA[0];
+
+
+/* =========================================================
+   3. FUNÇÕES DE AJUDA
+   ========================================================= */
+
+const buscar = (seletor) => document.querySelector(seletor);
+const buscarTodos = (seletor) => [...document.querySelectorAll(seletor)];
+
+function criarId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+// Protege contra textos com código HTML
+// Desenha um ícone do index.html. Ex.: icone('check') → <svg class="icone">...</svg>
+function icone(nome, classeExtra = '') {
+  return `<svg class="icone ${classeExtra}" aria-hidden="true"><use href="#i-${nome}"/></svg>`;
+}
+
+function protegerTexto(texto) {
+  return String(texto ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Converte "4,5" ou "4.5" em 4.5
+function textoParaNumero(texto) {
+  const numero = Number(String(texto || '').trim().replace(',', '.'));
+  return Number.isFinite(numero) ? numero : NaN;
+}
+
+// ----- Datas (sempre no horário local) -----
+function dataParaTexto(data) {
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${data.getFullYear()}-${mes}-${dia}`;
+}
+function textoParaData(texto) {
+  const [ano, mes, dia] = texto.split('-').map(Number);
+  return new Date(ano, mes - 1, dia);
+}
+function hojeTexto() { return dataParaTexto(new Date()); }
+function somarDias(data, dias) {
+  return new Date(data.getFullYear(), data.getMonth(), data.getDate() + dias);
+}
+// Diferença em dias entre hoje e uma data (0 = hoje, 1 = amanhã, -1 = ontem)
+function diasAte(textoData) {
+  const hoje = textoParaData(hojeTexto());
+  return Math.round((textoParaData(textoData) - hoje) / 86400000);
+}
+// Segunda-feira da semana atual (a semana vai de segunda a domingo)
+function inicioDaSemana() {
+  const hoje = textoParaData(hojeTexto());
+  const diaDaSemana = (hoje.getDay() + 6) % 7; // segunda = 0 ... domingo = 6
+  return somarDias(hoje, -diaDaSemana);
+}
+function formatarDataCurta(texto) {
+  return textoParaData(texto).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
+}
+
+// ----- Durações -----
+// 95 → "1h 35min" | 40 → "40 min" | 120 → "2h"
+function formatarDuracao(minutosTotais) {
+  const minutos = Math.round(minutosTotais);
+  if (minutos < 60) return `${minutos} min`;
+  const horas = Math.floor(minutos / 60);
+  const resto = minutos % 60;
+  return resto ? `${horas}h ${resto}min` : `${horas}h`;
+}
+// Versão curta para o gráfico: 95 → "1h35"
+function formatarDuracaoCurta(minutosTotais) {
+  const minutos = Math.round(minutosTotais);
+  if (minutos < 60) return `${minutos}m`;
+  const resto = minutos % 60;
+  return `${Math.floor(minutos / 60)}h${resto ? String(resto).padStart(2, '0') : ''}`;
+}
+// 1500000 ms → "25:00"
+function formatarRelogio(milissegundos) {
+  const segundosTotais = Math.max(0, Math.ceil(milissegundos / 1000));
+  const minutos = Math.floor(segundosTotais / 60);
+  const segundos = segundosTotais % 60;
+  return `${String(minutos).padStart(2, '0')}:${String(segundos).padStart(2, '0')}`;
+}
+
+function buscarMateria(id) {
+  return dados.materias.find(materia => materia.id === id)
+    || { id: '', nome: 'Matéria removida', emoji: '❔', cor: '#8a8a8a', metaSemanalHoras: 0 };
+}
+
+// ----- Avisos -----
+let temporizadorAviso;
+function mostrarAviso(mensagem) {
+  const aviso = buscar('#aviso');
+  aviso.textContent = mensagem;
+  aviso.classList.add('visivel');
+  clearTimeout(temporizadorAviso);
+  temporizadorAviso = setTimeout(() => aviso.classList.remove('visivel'), 2600);
+}
+
+function blocoVazio(nomeDoIcone, titulo, texto = '') {
+  return `<div class="vazio"><div class="vazio-icone">${icone(nomeDoIcone)}</div><strong>${titulo}</strong>${texto ? `<p>${texto}</p>` : ''}</div>`;
+}
+
+// Janela de confirmação do próprio app (no lugar do confirm() do navegador).
+// Devolve uma "promessa": true se a pessoa confirmou, false se cancelou.
+function pedirConfirmacao(mensagem, textoDoBotao = 'Excluir') {
+  return new Promise(resolver => {
+    const janela = buscar('#janela-confirmacao');
+    buscar('#texto-confirmacao').textContent = mensagem;
+    buscar('#botao-confirmar').textContent = textoDoBotao;
+    janela.returnValue = '';
+    janela.addEventListener('close', () => resolver(janela.returnValue === 'sim'), { once: true });
+    janela.showModal();
+  });
+}
+
+// Um "plim" curto quando uma fase do pomodoro termina (se o navegador permitir som)
+function tocarSom() {
+  try {
+    const audio = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.25].forEach((atraso, indice) => {
+      const oscilador = audio.createOscillator();
+      const volume = audio.createGain();
+      oscilador.frequency.value = indice === 0 ? 660 : 880;
+      volume.gain.setValueAtTime(0.0001, audio.currentTime + atraso);
+      volume.gain.exponentialRampToValueAtTime(0.2, audio.currentTime + atraso + 0.02);
+      volume.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + atraso + 0.4);
+      oscilador.connect(volume).connect(audio.destination);
+      oscilador.start(audio.currentTime + atraso);
+      oscilador.stop(audio.currentTime + atraso + 0.45);
+    });
+  } catch { /* sem som, sem problema */ }
+}
+
+
+/* =========================================================
+   4. CÁLCULOS
+   ========================================================= */
+
+// Soma os minutos de uma lista de sessões
+function somarMinutos(listaDeSessoes) {
+  return listaDeSessoes.reduce((total, sessao) => total + sessao.minutos, 0);
+}
+
+function minutosNoDia(textoData) {
+  return somarMinutos(dados.sessoes.filter(sessao => sessao.data === textoData));
+}
+
+function sessoesDaSemana() {
+  const inicio = dataParaTexto(inicioDaSemana());
+  const fim = dataParaTexto(somarDias(inicioDaSemana(), 6));
+  return dados.sessoes.filter(sessao => sessao.data >= inicio && sessao.data <= fim);
+}
+
+// Soma das horas que você dividiu entre as matérias
+function horasDistribuidas() {
+  return dados.materias.reduce((total, materia) => total + materia.metaSemanalHoras, 0);
+}
+
+// Meta da semana = as horas do "Plano da semana" (ou, se não tiver, a soma das metas das matérias)
+function metaSemanalMinutos() {
+  if (dados.materias.length === 0) return 0;
+  return (dados.metaSemanalTotalHoras || horasDistribuidas()) * 60;
+}
+
+// 2.5 → "2,5h" | 30 → "30h"
+function formatarHoras(horas) {
+  return String(Math.round(horas * 10) / 10).replace('.', ',') + 'h';
+}
+
+// Sequência: quantos dias seguidos com pelo menos uma sessão.
+// Se hoje ainda não estudou, a sequência de ontem continua valendo.
+function calcularSequencia() {
+  const diasComEstudo = new Set(dados.sessoes.map(sessao => sessao.data));
+  let dia = textoParaData(hojeTexto());
+  const estudouHoje = diasComEstudo.has(dataParaTexto(dia));
+  if (!estudouHoje) dia = somarDias(dia, -1);
+
+  let sequencia = 0;
+  while (diasComEstudo.has(dataParaTexto(dia))) {
+    sequencia++;
+    dia = somarDias(dia, -1);
+  }
+  return { sequencia, estudouHoje };
+}
+
+function tarefasPendentes() {
+  return dados.tarefas.filter(tarefa => !tarefa.concluida);
+}
+
+/* ----- Revisões espaçadas ----- */
+
+// Quantos dias depois do fim do módulo acontece a revisão número "indice" (0 = primeira)
+// 0→1 dia, 1→7, 2→15, 3→30, 4→60, 5→90, ...
+function diasDaRevisao(indice) {
+  if (indice < DIAS_DAS_REVISOES.length) return DIAS_DAS_REVISOES[indice];
+  const ultima = DIAS_DAS_REVISOES[DIAS_DAS_REVISOES.length - 1];
+  return ultima + (indice - DIAS_DAS_REVISOES.length + 1) * INTERVALO_REVISAO_CONTINUA;
+}
+function nomeDaRevisao(indice) {
+  const dias = diasDaRevisao(indice);
+  return `Revisão de ${dias} ${dias === 1 ? 'dia' : 'dias'}`;
+}
+function rotuloCurtoDaRevisao(indice) {
+  return `${diasDaRevisao(indice)}d`;
+}
+
+// Próxima revisão de um módulo: qual é e em que data.
+// A data conta a partir do fim do módulo; se a revisão anterior foi feita atrasada,
+// a próxima fica, no mínimo, para o dia seguinte (nunca cai no passado de cara).
+function proximaRevisao(modulo) {
+  const indice = modulo.revisoesFeitas.length;
+  let data = somarDias(textoParaData(modulo.concluidoEm), diasDaRevisao(indice));
+  const ultimaFeita = modulo.revisoesFeitas[modulo.revisoesFeitas.length - 1];
+  if (ultimaFeita) {
+    const diaSeguinte = somarDias(textoParaData(ultimaFeita), 1);
+    if (diaSeguinte > data) data = diaSeguinte;
+  }
+  return { indice, nome: nomeDaRevisao(indice), prazo: dataParaTexto(data) };
+}
+
+// Revisões que já chegaram no dia (hoje ou atrasadas)
+function revisoesParaFazer() {
+  return dados.modulos.filter(modulo => diasAte(proximaRevisao(modulo).prazo) <= 0);
+}
+
+// Texto e cor do selo de prazo
+function seloDoPrazo(tarefa) {
+  if (tarefa.concluida) return { texto: 'Concluída', classe: 'selo-feita' };
+  const dias = diasAte(tarefa.prazo);
+  if (dias < 0) return { texto: dias === -1 ? 'Atrasada (1 dia)' : `Atrasada (${-dias} dias)`, classe: 'selo-atrasada' };
+  if (dias === 0) return { texto: 'Hoje', classe: 'selo-hoje' };
+  if (dias === 1) return { texto: 'Amanhã', classe: 'selo-amanha' };
+  if (dias <= 7) return { texto: `Em ${dias} dias`, classe: 'selo-breve' };
+  return { texto: formatarDataCurta(tarefa.prazo), classe: 'selo-depois' };
+}
+
+
+/* =========================================================
+   5. CRONÔMETRO (POMODORO)
+   ---------------------------------------------------------
+   Em vez de contar segundos um a um, guardamos o HORÁRIO em
+   que a fase termina. Assim o tempo fica certo mesmo se a aba
+   ficar em segundo plano ou a página for recarregada.
+   ========================================================= */
+
+function modoAtual() {
+  return MODOS_POMODORO.find(modo => modo.id === cronometro.modoId) || MODOS_POMODORO[0];
+}
+
+// Quanto falta para a fase atual acabar
+function tempoRestanteMs() {
+  if (cronometro.fase === 'parado') return modoAtual().foco * 60000;
+  if (cronometro.rodando) return Math.max(0, cronometro.terminaEm - Date.now());
+  return cronometro.restanteMs;
+}
+
+function iniciarOuPausar() {
+  if (cronometro.fase === 'parado') {
+    const materiaId = buscar('#campo-materia-foco').value;
+    if (!materiaId) {
+      mostrarAviso('Cadastre uma matéria primeiro');
+      return mostrarTela('materias');
+    }
+    cronometro.materiaId = materiaId;
+    comecarFase('foco', Date.now());
+  } else if (cronometro.rodando) {
+    // Pausar
+    cronometro.restanteMs = cronometro.terminaEm - Date.now();
+    cronometro.rodando = false;
+  } else {
+    // Continuar
+    cronometro.terminaEm = Date.now() + cronometro.restanteMs;
+    cronometro.rodando = true;
+  }
+  salvarCronometro();
+  atualizarCronometroNaTela();
+}
+
+function comecarFase(fase, momentoDeInicio) {
+  const minutos = fase === 'foco' ? modoAtual().foco : modoAtual().pausa;
+  cronometro.fase = fase;
+  cronometro.duracaoMs = minutos * 60000;
+  cronometro.terminaEm = momentoDeInicio + cronometro.duracaoMs;
+  cronometro.rodando = true;
+}
+
+// Registra uma sessão de estudo
+function registrarSessao(materiaId, minutos, data, origem) {
+  dados.sessoes.push({ id: criarId(), materiaId, minutos, data, criadaEm: Date.now(), origem });
+  salvarDados();
+}
+
+// Chamado várias vezes por segundo: verifica se a fase acabou
+function verificarCronometro() {
+  let mudouAlgo = false;
+
+  // "while" porque, se a aba ficou fechada muito tempo, o foco E a pausa podem ter acabado
+  while (cronometro.rodando && Date.now() >= cronometro.terminaEm) {
+    const momentoDoFim = cronometro.terminaEm;
+    if (cronometro.fase === 'foco') {
+      registrarSessao(cronometro.materiaId, modoAtual().foco, dataParaTexto(new Date(momentoDoFim)), 'cronometro');
+      comecarFase('pausa', momentoDoFim);
+      mostrarAviso(`Sessão de ${modoAtual().foco} min salva! Hora da pausa`);
+    } else {
+      cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+      mostrarAviso('Pausa encerrada! Bora para mais um ciclo?');
+    }
+    mudouAlgo = true;
+  }
+
+  if (mudouAlgo) {
+    tocarSom();
+    salvarCronometro();
+    atualizarTudo();
+  } else {
+    atualizarCronometroNaTela();
+  }
+}
+
+// Termina antes da hora e salva o tempo já estudado
+function finalizarAgora() {
+  if (cronometro.fase === 'pausa') {
+    cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+    salvarCronometro();
+    atualizarTudo();
+    return mostrarAviso('Pausa encerrada');
+  }
+  if (cronometro.fase !== 'foco') return;
+
+  const minutosEstudados = Math.round((cronometro.duracaoMs - tempoRestanteMs()) / 60000);
+  if (minutosEstudados >= 1) {
+    registrarSessao(cronometro.materiaId, minutosEstudados, hojeTexto(), 'cronometro');
+    mostrarAviso(`${formatarDuracao(minutosEstudados)} de estudo salvos ✓`);
+  } else {
+    mostrarAviso('Menos de 1 minuto: nada foi salvo');
+  }
+  cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+  salvarCronometro();
+  atualizarTudo();
+}
+
+async function zerarCronometro() {
+  if (cronometro.fase === 'parado') return;
+  const passouMaisDeUmMinuto = cronometro.fase === 'foco' && cronometro.duracaoMs - tempoRestanteMs() > 60000;
+  if (passouMaisDeUmMinuto && !(await pedirConfirmacao('Zerar o cronômetro sem salvar o tempo estudado?', 'Zerar'))) return;
+  cronometro = { ...criarCronometroParado(), materiaId: cronometro.materiaId, modoId: cronometro.modoId };
+  salvarCronometro();
+  atualizarCronometroNaTela();
+  mostrarAviso('Cronômetro zerado');
+}
+
+// Atualiza o círculo, os botões e o título da aba
+function atualizarCronometroNaTela() {
+  const restante = tempoRestanteMs();
+  const parado = cronometro.fase === 'parado';
+  const duracao = parado ? modoAtual().foco * 60000 : cronometro.duracaoMs;
+  const fracaoConcluida = parado ? 0 : 1 - restante / duracao;
+
+  // Círculo de progresso
+  const circulo = buscar('#circulo-progresso');
+  const circunferencia = 2 * Math.PI * 112;
+  circulo.style.strokeDasharray = circunferencia;
+  circulo.style.strokeDashoffset = circunferencia * (1 - fracaoConcluida);
+  buscar('.relogio').classList.toggle('pausa', cronometro.fase === 'pausa');
+
+  // Textos
+  const relogio = formatarRelogio(restante);
+  buscar('#tempo-foco').textContent = relogio;
+  const nomesDasFases = { parado: 'Pronto para focar', foco: 'Foco', pausa: 'Pausa' };
+  buscar('#fase-foco').textContent = nomesDasFases[cronometro.fase] + (!parado && !cronometro.rodando ? ' (pausado)' : '');
+  const materia = buscarMateria(parado ? buscar('#campo-materia-foco').value : cronometro.materiaId);
+  buscar('#materia-em-foco').textContent = materia.id ? `${materia.emoji} ${materia.nome}` : '';
+
+  // Botões
+  buscar('#botao-iniciar').innerHTML = parado ? `${icone('play', 'preenchido')} Iniciar`
+    : cronometro.rodando ? `${icone('pausa')} Pausar` : `${icone('play', 'preenchido')} Continuar`;
+  buscar('#botao-zerar').disabled = parado;
+  buscar('#botao-finalizar').disabled = parado;
+  buscar('#botao-finalizar').innerHTML = cronometro.fase === 'pausa' ? `${icone('pular')} Pular` : `${icone('check')} Finalizar`;
+  buscar('#campo-materia-foco').disabled = !parado;
+  buscarTodos('.modo').forEach(botao => { botao.disabled = !parado; });
+
+  const dicas = {
+    parado: `Ao terminar os ${modoAtual().foco} min, a sessão é salva sozinha e começa uma pausa de ${modoAtual().pausa} min.`,
+    foco: '“Finalizar” salva o tempo estudado até agora. “Zerar” descarta.',
+    pausa: 'Levante, beba água e descanse os olhos.',
+  };
+  buscar('#dica-foco').textContent = dicas[cronometro.fase];
+
+  // Título da aba do navegador mostra o tempo restante
+  if (parado) {
+    document.title = TITULO_ORIGINAL;
+  } else {
+    const iconeDoTitulo = cronometro.fase === 'foco' ? '⏱️' : '☕';
+    const situacao = cronometro.rodando ? '' : ' (pausado)';
+    document.title = `${iconeDoTitulo} ${relogio}${situacao} · ${cronometro.fase === 'foco' ? 'Foco' : 'Pausa'} — ${TITULO_ORIGINAL}`;
+  }
+
+  // Faixa na visão geral
+  const faixa = buscar('#aviso-cronometro');
+  faixa.hidden = parado;
+  if (!parado) faixa.textContent = `${cronometro.fase === 'foco' ? 'Focando em' : 'Pausa depois de'} ${materia.nome} · ${relogio}${cronometro.rodando ? '' : ' (pausado)'} →`;
+}
+
+
+/* =========================================================
+   6. DESENHO DAS TELAS
+   ========================================================= */
+
+function temAlgumDado() {
+  return dados.materias.length + dados.sessoes.length + dados.tarefas.length + dados.modulos.length + dados.questoes.length > 0;
+}
+
+// Mostra "Dados de exemplo" quando o app está vazio e "Começar do zero" quando já tem algo salvo
+function atualizarBotoesDoTopo() {
+  buscar('#botao-exemplo').hidden = temAlgumDado();
+  buscar('#botao-comecar-do-zero').hidden = !temAlgumDado();
+  buscar('#faixa-exemplo').hidden = !dados.exemplo;
+  buscar('#ponto-backup').hidden = !precisaDeBackup();
+}
+
+async function comecarDoZero() {
+  const mensagem = dados.exemplo
+    ? 'Apagar os dados de exemplo? O app fica vazio para você cadastrar as suas matérias, tarefas e questões.'
+    : 'Apagar TUDO (matérias, sessões, tarefas, revisões e questões) e começar do zero? Isso não pode ser desfeito.';
+  if (!(await pedirConfirmacao(mensagem, 'Apagar tudo'))) return;
+  dados = criarDadosVazios();
+  cronometro = criarCronometroParado();
+  salvarDados();
+  salvarCronometro();
+  atualizarTudo();
+  buscar('#janela-ajustes').close();
+  mostrarTela('materias');
+  mostrarAviso('Tudo limpo! Comece cadastrando suas matérias');
+}
+
+/* ---------- Tema claro / escuro ---------- */
+function aplicarTema(tema) {
+  document.documentElement.dataset.tema = tema;
+  const escuro = tema === 'escuro';
+  const botao = buscar('#botao-tema');
+  botao.innerHTML = icone(escuro ? 'sol' : 'lua');
+  botao.setAttribute('aria-label', escuro ? 'Mudar para o tema claro' : 'Mudar para o tema escuro');
+  buscarTodos('[data-escolher-tema]').forEach(opcao => opcao.classList.toggle('ativo', opcao.dataset.escolherTema === tema));
+  // Cor da barra do navegador no celular
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', escuro ? '#111214' : '#f5f4f0');
+}
+
+function escolherTema(tema) {
+  try { localStorage.setItem(CHAVE_TEMA, tema); } catch {}
+  aplicarTema(tema);
+}
+function alternarTema() {
+  escolherTema(document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro');
+}
+
+/* ---------- Backup (salvar e restaurar os dados num arquivo) ---------- */
+function diasDesdeUltimoBackup() {
+  const ultimo = Number(localStorage.getItem(CHAVE_ULTIMO_BACKUP));
+  return ultimo ? Math.floor((Date.now() - ultimo) / 86400000) : null;
+}
+
+// O backup é recomendado quando há dados seus (não de exemplo) e faz tempo que não salva
+function precisaDeBackup() {
+  if (!temAlgumDado() || dados.exemplo) return false;
+  const dias = diasDesdeUltimoBackup();
+  return dias === null || dias >= DIAS_PARA_LEMBRAR_BACKUP;
+}
+
+function desenharAjustes() {
+  const texto = buscar('#texto-ultimo-backup');
+  const dias = diasDesdeUltimoBackup();
+  if (dias === null) texto.textContent = 'Você ainda não fez nenhum backup.';
+  else if (dias === 0) texto.textContent = 'Último backup: hoje ✓';
+  else texto.textContent = `Último backup: há ${dias} ${dias === 1 ? 'dia' : 'dias'}${dias >= DIAS_PARA_LEMBRAR_BACKUP ? ' — vale fazer um novo' : ''}`;
+  texto.classList.toggle('atrasado', precisaDeBackup());
+  buscar('#botao-exportar').disabled = !temAlgumDado();
+  desenharAreaInstalar();
+}
+
+function abrirAjustes() {
+  desenharAjustes();
+  buscar('#janela-ajustes').showModal();
+}
+
+// Quando o app está aberto pelo link do Claude, o arquivo é salvo pela permissão do próprio Claude.
+// Em qualquer outro lugar (site, arquivo), "window.claude" não existe e o download é o normal.
+let downloadsDoClaude = null;
+if (window.claude && typeof window.claude.use === 'function') {
+  downloadsDoClaude = window.claude.use('downloads').catch(() => null);
+}
+
+async function exportarBackup() {
+  const pacote = { app: 'meus-estudos', versao: 1, exportadoEm: new Date().toISOString(), dados };
+  const nomeDoArquivo = `meus-estudos-backup-${hojeTexto()}.json`;
+  const conteudo = JSON.stringify(pacote, null, 2);
+  const arquivo = new File([conteudo], nomeDoArquivo, { type: 'application/json' });
+
+  // No celular, abre o menu "Compartilhar" (salvar no Drive, mandar no WhatsApp/e-mail...)
+  const ehCelular = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const salvarPeloClaude = downloadsDoClaude ? await downloadsDoClaude : null;
+  try {
+    if (salvarPeloClaude) {
+      await salvarPeloClaude.save({ filename: nomeDoArquivo, data: conteudo });
+    } else if (ehCelular && navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      await navigator.share({ files: [arquivo], title: 'Backup — Meus Estudos' });
+    } else {
+      // No computador, baixa o arquivo
+      const endereco = URL.createObjectURL(arquivo);
+      const link = document.createElement('a');
+      link.href = endereco;
+      link.download = nomeDoArquivo;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(endereco), 2000);
+    }
+  } catch (erro) {
+    if (erro && (erro.name === 'AbortError' || erro.code === 'declined')) return; // a pessoa desistiu de salvar
+    mostrarAviso('Não foi possível salvar o backup');
+    return;
+  }
+  localStorage.setItem(CHAVE_ULTIMO_BACKUP, String(Date.now()));
+  atualizarBotoesDoTopo();
+  desenharAjustes();
+  mostrarAviso('Backup salvo ✓');
+}
+
+async function importarBackup(evento) {
+  const arquivo = evento.target.files[0];
+  evento.target.value = ''; // permite escolher o mesmo arquivo de novo depois
+  if (!arquivo) return;
+
+  let pacote;
+  try {
+    pacote = JSON.parse(await arquivo.text());
+  } catch {
+    return mostrarAviso('Esse arquivo não é um backup válido');
+  }
+  if (!pacote || pacote.app !== 'meus-estudos' || !pacote.dados || !Array.isArray(pacote.dados.materias)) {
+    return mostrarAviso('Esse arquivo não é um backup do Meus Estudos');
+  }
+
+  const recuperado = normalizarDados(pacote.dados);
+  const quando = pacote.exportadoEm
+    ? new Date(pacote.exportadoEm).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })
+    : 'data desconhecida';
+  const contar = (quantidade, singular, plural) => `${quantidade} ${quantidade === 1 ? singular : plural}`;
+  const resumo = `${contar(recuperado.materias.length, 'matéria', 'matérias')}, ${contar(recuperado.sessoes.length, 'sessão', 'sessões')} e ${contar(recuperado.tarefas.length, 'tarefa', 'tarefas')}`;
+  const mensagem = `Restaurar o backup de ${quando} (${resumo})? Os dados que estão agora no app serão substituídos.`;
+  if (!(await pedirConfirmacao(mensagem, 'Restaurar'))) return;
+
+  dados = recuperado;
+  salvarDados();
+  atualizarTudo();
+  desenharAjustes();
+  mostrarAviso('Backup restaurado ✓');
+}
+
+/* ---------- Instalar o app e funcionar offline ---------- */
+let pedidoDeInstalacao = null; // guardado pelo navegador quando o app pode ser instalado
+
+function estaInstalado() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function desenharAreaInstalar() {
+  const area = buscar('#area-instalar');
+  const ehIphone = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ehSite = location.protocol === 'https:' || location.hostname === 'localhost';
+
+  if (estaInstalado()) {
+    area.innerHTML = `<p class="instalado">${icone('check')} O app já está instalado neste aparelho.</p>`;
+  } else if (pedidoDeInstalacao) {
+    area.innerHTML = `
+      <p class="dica">Instale para abrir direto pelo ícone, em tela cheia e sem internet.</p>
+      <button type="button" class="botao botao-principal largura-total" data-acao="instalar">${icone('baixar')} Instalar app</button>`;
+  } else if (!ehSite) {
+    area.innerHTML = '<p class="dica sem-margem">A instalação fica disponível quando o app é aberto pelo endereço do site (o link que você recebeu na compra).</p>';
+  } else if (ehIphone) {
+    area.innerHTML = `
+      <ol class="passos-instalar">
+        <li>Abra este endereço no <b>Safari</b>.</li>
+        <li>Toque em <b>Compartilhar</b> (o quadrado com a seta para cima).</li>
+        <li>Escolha <b>Adicionar à Tela de Início</b> e toque em <b>Adicionar</b>.</li>
+      </ol>`;
+  } else {
+    area.innerHTML = `
+      <ul class="passos-instalar">
+        <li><b>Android (Chrome):</b> toque no menu <b>⋮</b> e escolha <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</li>
+        <li><b>Computador (Chrome ou Edge):</b> clique no ícone de instalar no fim da barra de endereço.</li>
+      </ul>`;
+  }
+}
+
+window.addEventListener('beforeinstallprompt', evento => {
+  evento.preventDefault();
+  pedidoDeInstalacao = evento;
+  desenharAreaInstalar();
+});
+window.addEventListener('appinstalled', () => {
+  pedidoDeInstalacao = null;
+  desenharAreaInstalar();
+  mostrarAviso('App instalado ✓');
+});
+
+async function instalarApp() {
+  if (!pedidoDeInstalacao) return;
+  pedidoDeInstalacao.prompt();
+  await pedidoDeInstalacao.userChoice;
+  pedidoDeInstalacao = null;
+  desenharAreaInstalar();
+}
+
+// O service worker guarda o app no aparelho para abrir sem internet (só funciona num site https)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+function atualizarTudo() {
+  atualizarBotoesDoTopo();
+  preencherSeletoresDeMateria();
+  desenharVisaoGeral();
+  desenharFoco();
+  desenharPlanoSemana();
+  desenharMaterias();
+  desenharTarefas();
+  desenharRevisoes();
+  desenharDesempenho();
+}
+
+function mostrarTela(nomeDaTela) {
+  buscarTodos('.tela').forEach(tela => tela.classList.toggle('ativa', tela.id === 'tela-' + nomeDaTela));
+  buscarTodos('.aba').forEach(aba => aba.classList.toggle('ativa', aba.dataset.tela === nomeDaTela));
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// Preenche as listas de matérias dos formulários
+function preencherSeletoresDeMateria() {
+  const opcoes = dados.materias.length
+    ? dados.materias.map(materia => `<option value="${materia.id}">${materia.emoji} ${protegerTexto(materia.nome)}</option>`).join('')
+    : '<option value="">Cadastre uma matéria primeiro</option>';
+
+  ['#campo-materia-foco', '#campo-materia-manual', '#campo-materia-tarefa', '#campo-materia-modulo', '#campo-materia-questoes'].forEach(seletor => {
+    const campo = buscar(seletor);
+    const valorAnterior = campo.value;
+    campo.innerHTML = opcoes;
+    if (dados.materias.some(materia => materia.id === valorAnterior)) campo.value = valorAnterior;
+  });
+  // O cronômetro lembra a última matéria usada
+  if (dados.materias.some(materia => materia.id === cronometro.materiaId)) {
+    buscar('#campo-materia-foco').value = cronometro.materiaId;
+  }
+}
+
+/* ---------- 6.1 Visão geral ---------- */
+function desenharVisaoGeral() {
+  const appVazio = dados.materias.length === 0 && dados.sessoes.length === 0 && dados.tarefas.length === 0;
+  buscar('#boas-vindas').hidden = !appVazio;
+
+  // Hoje
+  const minutosHoje = minutosNoDia(hojeTexto());
+  const metaDiaria = metaSemanalMinutos() / 7;
+  buscar('#numero-hoje').textContent = formatarDuracao(minutosHoje);
+  buscar('#detalhe-hoje').textContent = metaDiaria > 0 ? `meta do dia: ${formatarDuracao(metaDiaria)}` : 'estudado hoje';
+
+  // Sequência
+  const { sequencia, estudouHoje } = calcularSequencia();
+  buscar('#numero-sequencia').textContent = `${sequencia} ${sequencia === 1 ? 'dia' : 'dias'}`;
+  buscar('#detalhe-sequencia').textContent = sequencia === 0 ? 'comece hoje!' : estudouHoje ? 'seguidos, contando hoje' : 'estude hoje para manter';
+
+  // Pendências
+  // Pendências = tarefas não concluídas + revisões que já chegaram no dia
+  const pendentes = tarefasPendentes();
+  const revisoes = revisoesParaFazer();
+  const total = pendentes.length + revisoes.length;
+  const atrasadas = pendentes.filter(tarefa => diasAte(tarefa.prazo) < 0).length
+    + revisoes.filter(modulo => diasAte(proximaRevisao(modulo).prazo) < 0).length;
+  buscar('#numero-pendencias').textContent = total;
+  const partes = [];
+  if (revisoes.length) partes.push(`${revisoes.length} ${revisoes.length === 1 ? 'revisão' : 'revisões'}`);
+  if (atrasadas) partes.push(`${atrasadas} atrasada${atrasadas > 1 ? 's' : ''}`);
+  buscar('#detalhe-pendencias').textContent = partes.length ? partes.join(' · ') : total ? 'nenhuma atrasada' : 'tudo em dia';
+
+  desenharProgressoDaSemana();
+  desenharGraficoSeteDias();
+  desenharGraficoDoMes();
+  desenharMateriasNaSemana();
+  desenharProximosPrazos();
+}
+
+function desenharProgressoDaSemana() {
+  const inicio = inicioDaSemana();
+  buscar('#texto-semana').textContent = `${formatarDataCurta(dataParaTexto(inicio))} a ${formatarDataCurta(dataParaTexto(somarDias(inicio, 6)))}`;
+
+  const caixa = buscar('#progresso-semana');
+  const estudado = somarMinutos(sessoesDaSemana());
+  const meta = metaSemanalMinutos();
+
+  if (meta === 0) {
+    caixa.innerHTML = blocoVazio('alvo', 'Nada por aqui ainda', 'Cadastre matérias com uma meta semanal de horas para acompanhar seu progresso.');
+    return;
+  }
+  const porcentagem = Math.min((estudado / meta) * 100, 100);
+  const falta = Math.max(meta - estudado, 0);
+  caixa.innerHTML = `
+    <div class="barra grossa ${estudado >= meta ? 'completa' : ''}"><i style="width:${porcentagem}%"></i></div>
+    <div class="numeros-barra">
+      <span><b>${formatarDuracao(estudado)}</b> de ${formatarDuracao(meta)} (${Math.round((estudado / meta) * 100)}%)</span>
+      <span>${falta > 0 ? `faltam <b>${formatarDuracao(falta)}</b>` : '<b>Meta batida</b>'}</span>
+    </div>`;
+}
+
+// Gráfico de barras dos últimos 7 dias (SVG puro)
+function desenharGraficoSeteDias() {
+  const caixa = buscar('#grafico-sete-dias');
+  const hoje = textoParaData(hojeTexto());
+  const dias = [];
+  for (let diasAtras = 6; diasAtras >= 0; diasAtras--) {
+    const dia = somarDias(hoje, -diasAtras);
+    dias.push({ dia, minutos: minutosNoDia(dataParaTexto(dia)), ehHoje: diasAtras === 0 });
+  }
+  const metaDiaria = metaSemanalMinutos() / 7;
+  const maiorValor = Math.max(...dias.map(d => d.minutos), metaDiaria);
+
+  if (dias.every(d => d.minutos === 0)) {
+    caixa.innerHTML = blocoVazio('grafico', 'Nada por aqui ainda', 'Nenhuma sessão nos últimos 7 dias. Que tal começar um foco agora?');
+    return;
+  }
+
+  // Medidas do desenho
+  const largura = 340, altura = 200, margemTopo = 22, margemBaixo = 26, margemLados = 8;
+  const alturaUtil = altura - margemTopo - margemBaixo;
+  const espacoPorDia = (largura - margemLados * 2) / 7;
+  const larguraBarra = Math.min(30, espacoPorDia * 0.56);
+  const base = margemTopo + alturaUtil;
+
+  const barras = dias.map((item, posicao) => {
+    const centro = margemLados + espacoPorDia * posicao + espacoPorDia / 2;
+    const alturaBarra = maiorValor ? (item.minutos / maiorValor) * alturaUtil : 0;
+    const nomeDia = item.ehHoje ? 'hoje' : item.dia.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+    const cor = item.minutos >= metaDiaria && metaDiaria > 0 ? 'var(--grafico-meta-batida)' : 'var(--grafico-barra)';
+    return `
+      <rect x="${centro - larguraBarra / 2}" y="${base - alturaBarra}" width="${larguraBarra}" height="${Math.max(alturaBarra, item.minutos ? 3 : 0)}" rx="6" style="fill:${cor}">
+        <title>${nomeDia}: ${formatarDuracao(item.minutos)}</title></rect>
+      ${item.minutos ? `<text x="${centro}" y="${base - alturaBarra - 6}" text-anchor="middle" class="rotulo-valor">${formatarDuracaoCurta(item.minutos)}</text>` : ''}
+      <text x="${centro}" y="${altura - 8}" text-anchor="middle" class="${item.ehHoje ? 'rotulo-hoje' : ''}">${nomeDia}</text>`;
+  }).join('');
+
+  const linhaMeta = metaDiaria > 0
+    ? `<line x1="${margemLados}" x2="${largura - margemLados}" y1="${base - (metaDiaria / maiorValor) * alturaUtil}" y2="${base - (metaDiaria / maiorValor) * alturaUtil}" style="stroke:var(--alerta)" stroke-width="1.5" stroke-dasharray="5 4" opacity=".8"/>`
+    : '';
+
+  caixa.innerHTML = `
+    <div class="grafico">
+      <svg viewBox="0 0 ${largura} ${altura}" role="img" aria-label="Tempo estudado nos últimos 7 dias">
+        <line x1="${margemLados}" x2="${largura - margemLados}" y1="${base}" y2="${base}" style="stroke:var(--cor-borda)"/>
+        ${barras}${linhaMeta}
+      </svg>
+    </div>
+    ${metaDiaria > 0 ? `<div class="legenda-grafico"><span><i class="traco-meta"></i>meta do dia (${formatarDuracao(metaDiaria)})</span></div>` : ''}`;
+}
+
+// Gráfico de linha do mês: um ponto por dia, sobe e desce conforme o tempo estudado
+function desenharGraficoDoMes() {
+  const hoje = textoParaData(hojeTexto());
+  if (!mesDoGrafico) mesDoGrafico = { ano: hoje.getFullYear(), mes: hoje.getMonth() };
+  const { ano, mes } = mesDoGrafico;
+  const ehMesAtual = ano === hoje.getFullYear() && mes === hoje.getMonth();
+  const nomeMes = new Date(ano, mes, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  buscar('#nome-do-mes').textContent = nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1);
+  buscar('#botao-mes-seguinte').disabled = ehMesAtual;
+
+  const caixa = buscar('#grafico-mes');
+  const totalDeDias = new Date(ano, mes + 1, 0).getDate();
+  // No mês atual, a linha vai só até hoje
+  const ultimoDia = ehMesAtual ? hoje.getDate() : totalDeDias;
+  const dias = [];
+  for (let dia = 1; dia <= ultimoDia; dia++) {
+    dias.push({ dia, minutos: minutosNoDia(dataParaTexto(new Date(ano, mes, dia))) });
+  }
+  const totalMinutos = dias.reduce((soma, d) => soma + d.minutos, 0);
+  if (totalMinutos === 0) {
+    caixa.innerHTML = blocoVazio('tendencia', 'Nada por aqui ainda',
+      ehMesAtual ? 'Quando você registrar sessões de estudo, a linha do mês aparece aqui.' : 'Nenhuma sessão registrada neste mês.');
+    return;
+  }
+
+  const metaDiaria = metaSemanalMinutos() / 7;
+  const diasEstudados = dias.filter(d => d.minutos > 0).length;
+  const diasNaMeta = metaDiaria > 0 ? dias.filter(d => d.minutos >= metaDiaria).length : 0;
+  const melhor = dias.reduce((a, b) => (b.minutos > a.minutos ? b : a));
+  const media = totalMinutos / dias.length;
+
+  // Medidas do desenho
+  // No celular o desenho é mais estreito, para as letras não ficarem minúsculas
+  const largura = window.innerWidth < 600 ? 380 : 680, altura = 230, margemEsquerda = 36, margemDireita = 12, margemTopo = 16, margemBaixo = 26;
+  const larguraUtil = largura - margemEsquerda - margemDireita;
+  const alturaUtil = altura - margemTopo - margemBaixo;
+  const base = margemTopo + alturaUtil;
+  // Escala em horas cheias (1h, 2h, 3h...) para as linhas de fundo
+  const horasNecessarias = Math.max(1, Math.ceil(Math.max(melhor.minutos, metaDiaria) / 60));
+  const passoHoras = horasNecessarias <= 4 ? 1 : Math.ceil(horasNecessarias / 4);
+  const maiorHoras = Math.ceil(horasNecessarias / passoHoras) * passoHoras; // a última linha sempre fica acima de tudo
+  const maiorValor = maiorHoras * 60;
+  const posicaoX = dia => margemEsquerda + ((dia - 1) / Math.max(totalDeDias - 1, 1)) * larguraUtil;
+  const posicaoY = minutos => base - (minutos / maiorValor) * alturaUtil;
+
+  let linhasDeFundo = '';
+  for (let horas = 0; horas <= maiorHoras; horas += passoHoras) {
+    const y = posicaoY(horas * 60);
+    linhasDeFundo += `<line x1="${margemEsquerda}" x2="${largura - margemDireita}" y1="${y}" y2="${y}" style="stroke:var(--cor-borda)"/>
+      <text x="${margemEsquerda - 8}" y="${y + 4}" text-anchor="end">${horas}h</text>`;
+  }
+  const rotulosDias = [1, 5, 10, 15, 20, 25, totalDeDias].filter((d, i, lista) => lista.indexOf(d) === i && (d === totalDeDias || totalDeDias - d >= 3))
+    .map(dia => `<text x="${posicaoX(dia)}" y="${altura - 6}" text-anchor="middle" class="${ehMesAtual && dia === hoje.getDate() ? 'rotulo-hoje' : ''}">${dia}</text>`).join('');
+
+  const pontos = dias.map(d => `${posicaoX(d.dia).toFixed(1)},${posicaoY(d.minutos).toFixed(1)}`);
+  const area = `M${posicaoX(1)},${base} L${pontos.join(' L')} L${posicaoX(ultimoDia)},${base} Z`;
+  const bolinhas = dias.map(d => {
+    const naMeta = metaDiaria > 0 && d.minutos >= metaDiaria;
+    const dataTexto = new Date(ano, mes, d.dia).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
+    return `<circle cx="${posicaoX(d.dia)}" cy="${posicaoY(d.minutos)}" r="${d.minutos ? 4 : 2.5}"
+      style="fill:${d.minutos === 0 ? 'var(--grafico-vazio)' : naMeta ? 'var(--grafico-meta-batida)' : 'var(--cor-cartao)'};stroke:${d.minutos === 0 ? 'none' : naMeta ? 'var(--grafico-meta-batida)' : 'var(--primaria)'}" stroke-width="2">
+      <title>${dataTexto}: ${d.minutos ? formatarDuracao(d.minutos) : 'sem estudo'}</title></circle>`;
+  }).join('');
+  const linhaMeta = metaDiaria > 0
+    ? `<line x1="${margemEsquerda}" x2="${largura - margemDireita}" y1="${posicaoY(metaDiaria)}" y2="${posicaoY(metaDiaria)}" style="stroke:var(--alerta)" stroke-width="1.5" stroke-dasharray="6 5" opacity=".8"/>`
+    : '';
+
+  caixa.innerHTML = `
+    <div class="resumo-mes">
+      <div><small>Total no mês</small><strong>${formatarDuracao(totalMinutos)}</strong></div>
+      <div><small>Média por dia</small><strong>${formatarDuracao(media)}</strong></div>
+      <div><small>Dias estudados</small><strong>${diasEstudados} de ${dias.length}</strong></div>
+      <div><small>Melhor dia</small><strong>${formatarDuracaoCurta(melhor.minutos)} <span>(dia ${melhor.dia})</span></strong></div>
+    </div>
+    <div class="grafico grafico-mes">
+      <svg viewBox="0 0 ${largura} ${altura}" role="img" aria-label="Tempo estudado por dia em ${nomeMes}">
+        <defs><linearGradient id="degrade-mes" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" style="stop-color:var(--primaria)" stop-opacity=".18"/><stop offset="1" style="stop-color:var(--primaria)" stop-opacity="0"/>
+        </linearGradient></defs>
+        ${linhasDeFundo}
+        <path d="${area}" fill="url(#degrade-mes)"/>
+        <polyline points="${pontos.join(' ')}" fill="none" style="stroke:var(--primaria)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+        ${linhaMeta}${bolinhas}${rotulosDias}
+      </svg>
+    </div>
+    <div class="legenda-grafico">
+      <span><i class="bolinha-legenda"></i>tempo do dia</span>
+      ${metaDiaria > 0 ? `<span><i class="traco-meta"></i>meta do dia (${formatarDuracao(metaDiaria)})</span>
+      <span><i class="bolinha-legenda na-meta"></i>bateu a meta: ${diasNaMeta} ${diasNaMeta === 1 ? 'dia' : 'dias'}</span>` : ''}
+    </div>`;
+}
+
+function mudarMesDoGrafico(passo) {
+  const data = new Date(mesDoGrafico.ano, mesDoGrafico.mes + passo, 1);
+  mesDoGrafico = { ano: data.getFullYear(), mes: data.getMonth() };
+  desenharGraficoDoMes();
+}
+
+function desenharMateriasNaSemana() {
+  const caixa = buscar('#materias-na-semana');
+  if (dados.materias.length === 0) {
+    caixa.innerHTML = blocoVazio('livros', 'Nada por aqui ainda', 'Cadastre suas matérias para ver o progresso de cada uma.');
+    return;
+  }
+  const sessoes = sessoesDaSemana();
+  caixa.innerHTML = dados.materias.map(materia => {
+    const estudado = somarMinutos(sessoes.filter(sessao => sessao.materiaId === materia.id));
+    const meta = materia.metaSemanalHoras * 60;
+    const porcentagem = meta ? Math.min((estudado / meta) * 100, 100) : 0;
+    return `
+      <div class="linha-materia">
+        <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
+        <div>
+          <div class="linha-materia-topo"><span>${protegerTexto(materia.nome)}</span>
+            <small>${formatarDuracao(estudado)} / ${formatarDuracao(meta)}</small></div>
+          <div class="barra ${estudado >= meta && meta > 0 ? 'completa' : ''}"><i style="width:${porcentagem}%;${estudado < meta ? `background:${materia.cor}` : ''}"></i></div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function desenharProximosPrazos() {
+  const caixa = buscar('#proximos-prazos');
+  // Junta tarefas e revisões numa lista só, ordenada pelo prazo
+  const itens = [
+    ...tarefasPendentes().map(tarefa => ({ prazo: tarefa.prazo, html: () => desenharItemTarefa(tarefa) })),
+    ...dados.modulos.map(modulo => ({ prazo: proximaRevisao(modulo).prazo, html: () => desenharItemRevisao(modulo) })),
+  ].sort((a, b) => a.prazo.localeCompare(b.prazo)).slice(0, 6);
+
+  if (itens.length === 0) {
+    caixa.innerHTML = blocoVazio('calendario', 'Nada por aqui ainda', 'Nenhuma tarefa, prova, entrega ou revisão pendente.');
+    return;
+  }
+  caixa.innerHTML = itens.map(item => item.html()).join('');
+}
+
+// Texto "Hoje", "Ontem" ou "12 de dez"
+function quandoFoi(textoData) {
+  const dias = diasAte(textoData);
+  return dias === 0 ? 'Hoje' : dias === -1 ? 'Ontem' : formatarDataCurta(textoData);
+}
+
+// Última anotação da tarefa + botão "Anotar" (só aparece na tela de Tarefas)
+function desenharAnotacaoDaTarefa(tarefa) {
+  const anotacoes = tarefa.anotacoes || [];
+  const ultima = anotacoes[anotacoes.length - 1];
+  if (!ultima && tarefa.concluida) return '';
+  const resumo = ultima ? `
+      <button class="ultima-anotacao" data-anotar-tarefa="${tarefa.id}">
+        ${ultima.pagina ? `<strong>${icone('marcador')} Parei em: ${protegerTexto(ultima.pagina)}</strong>` : ''}
+        ${ultima.texto ? `<span class="texto-anotacao">${protegerTexto(ultima.texto)}</span>` : ''}
+        <small>${quandoFoi(ultima.data)}${anotacoes.length > 1 ? ` · ${anotacoes.length} anotações` : ''}</small>
+      </button>` : '';
+  const botao = tarefa.concluida ? '' : `
+      <button class="botao-anotar" data-anotar-tarefa="${tarefa.id}">${icone('nota')} ${ultima ? 'Nova anotação' : 'Anotar onde parei'}</button>`;
+  return `<div class="anotacao-tarefa">${resumo}${botao}</div>`;
+}
+
+function desenharItemTarefa(tarefa, comAnotacao = false) {
+  const materia = buscarMateria(tarefa.materiaId);
+  const selo = seloDoPrazo(tarefa);
+  return `
+    <div class="item-tarefa ${tarefa.concluida ? 'concluida' : ''}">
+      <button class="caixa-marcar ${tarefa.concluida ? 'marcada' : ''}" data-marcar-tarefa="${tarefa.id}"
+        aria-label="${tarefa.concluida ? 'Marcar como pendente' : 'Marcar como concluída'}">${tarefa.concluida ? '✓' : ''}</button>
+      <button class="item-tarefa-texto" data-editar-tarefa="${tarefa.id}">
+        <strong>${protegerTexto(tarefa.titulo)}</strong>
+        <small>${NOMES_TIPO_TAREFA[tarefa.tipo]} · ${materia.emoji} ${protegerTexto(materia.nome)} · ${formatarDataCurta(tarefa.prazo)}</small>
+      </button>
+      <span class="selo ${selo.classe}">${selo.texto}</span>
+      ${comAnotacao ? desenharAnotacaoDaTarefa(tarefa) : ''}
+    </div>`;
+}
+
+// Revisão em formato de linha (usada nos "Próximos prazos")
+function desenharItemRevisao(modulo) {
+  const materia = buscarMateria(modulo.materiaId);
+  const revisao = proximaRevisao(modulo);
+  const selo = seloDoPrazo({ prazo: revisao.prazo, concluida: false });
+  return `
+    <div class="item-tarefa">
+      <button class="caixa-marcar" data-revisar-modulo="${modulo.id}" aria-label="Marcar revisão como feita"></button>
+      <button class="item-tarefa-texto" data-ir-para-revisoes>
+        <strong>${protegerTexto(modulo.nome)}</strong>
+        <small>${revisao.nome} · ${materia.emoji} ${protegerTexto(materia.nome)} · ${formatarDataCurta(revisao.prazo)}</small>
+      </button>
+      <span class="selo ${selo.classe}">${selo.texto}</span>
+    </div>`;
+}
+
+/* ---------- 6.2 Foco ---------- */
+function desenharFoco() {
+  buscar('#modos-foco').innerHTML = MODOS_POMODORO.map(modo => `
+    <button type="button" class="modo ${modo.id === cronometro.modoId ? 'selecionado' : ''}" data-modo="${modo.id}">
+      ${modo.foco}/${modo.pausa}<small>${modo.nome}</small>
+    </button>`).join('');
+
+  const formulario = buscar('#formulario-manual');
+  if (!formulario.data.value) formulario.data.value = hojeTexto();
+
+  // Histórico: últimas 10 sessões
+  const caixa = buscar('#historico-sessoes');
+  const ultimas = [...dados.sessoes]
+    .sort((a, b) => b.data.localeCompare(a.data) || b.criadaEm - a.criadaEm)
+    .slice(0, 10);
+  if (ultimas.length === 0) {
+    caixa.innerHTML = blocoVazio('ampulheta', 'Nada por aqui ainda', 'Suas sessões de estudo aparecem aqui.');
+  } else {
+    caixa.innerHTML = ultimas.map(sessao => {
+      const materia = buscarMateria(sessao.materiaId);
+      const quando = diasAte(sessao.data) === 0 ? 'Hoje' : diasAte(sessao.data) === -1 ? 'Ontem' : formatarDataCurta(sessao.data);
+      return `
+        <div class="item-sessao">
+          <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
+          <div class="item-sessao-texto">
+            <strong>${protegerTexto(materia.nome)}</strong>
+            <small>${quando} · ${sessao.origem === 'manual' ? 'manual' : 'cronômetro'}</small>
+          </div>
+          <span class="item-sessao-duracao">${formatarDuracao(sessao.minutos)}</span>
+          <button class="botao-remover" data-remover-sessao="${sessao.id}" aria-label="Remover sessão">✕</button>
+        </div>`;
+    }).join('');
+  }
+  atualizarCronometroNaTela();
+}
+
+/* ---------- 6.3 Matérias ---------- */
+/* ---------- Plano da semana ---------- */
+function desenharPlanoSemana() {
+  const campo = buscar('#campo-meta-total');
+  if (document.activeElement !== campo) campo.value = dados.metaSemanalTotalHoras ? String(dados.metaSemanalTotalHoras).replace('.', ',') : '';
+  const caixa = buscar('#plano-semana');
+
+  if (dados.materias.length === 0) {
+    caixa.innerHTML = '<p class="dica sem-margem">Cadastre suas matérias abaixo e depois divida as horas da semana entre elas.</p>';
+    return;
+  }
+  const meta = dados.metaSemanalTotalHoras;
+  const distribuidas = horasDistribuidas();
+  const referencia = Math.max(meta, distribuidas);
+  const sessoes = sessoesDaSemana();
+
+  // Barra colorida: um pedaço para cada matéria
+  const pedacos = dados.materias.map(materia =>
+    `<i style="width:${(materia.metaSemanalHoras / referencia) * 100}%;background:${materia.cor}" title="${protegerTexto(materia.nome)}: ${formatarHoras(materia.metaSemanalHoras)}"></i>`).join('');
+
+  let situacao;
+  if (!meta) situacao = `<span>Você dividiu <b>${formatarHoras(distribuidas)}</b>. Digite acima quantas horas quer estudar na semana.</span>`;
+  else if (Math.abs(meta - distribuidas) < 0.05) situacao = `<span class="ok">✓ Tudo certo: <b>${formatarHoras(meta)}</b> divididas entre as matérias</span>`;
+  else if (distribuidas < meta) situacao = `<span>Dividiu <b>${formatarHoras(distribuidas)}</b> de ${formatarHoras(meta)} · faltam <b>${formatarHoras(meta - distribuidas)}</b></span>`;
+  else situacao = `<span class="passou">Passou <b>${formatarHoras(distribuidas - meta)}</b> do plano (${formatarHoras(distribuidas)} de ${formatarHoras(meta)})</span>`;
+
+  const linhas = dados.materias.map(materia => {
+    const estudado = somarMinutos(sessoes.filter(sessao => sessao.materiaId === materia.id));
+    const porDia = (materia.metaSemanalHoras * 60) / 7;
+    return `
+      <div class="linha-plano">
+        <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
+        <div class="linha-plano-texto">
+          <strong>${protegerTexto(materia.nome)}</strong>
+          <small>≈ ${formatarDuracao(porDia)} por dia · feito: ${formatarDuracao(estudado)}</small>
+        </div>
+        <div class="ajustar-horas">
+          <button data-ajustar-horas="${materia.id}" data-passo="-0.5" aria-label="Menos meia hora" ${materia.metaSemanalHoras <= 0.5 ? 'disabled' : ''}>−</button>
+          <span>${formatarHoras(materia.metaSemanalHoras)}</span>
+          <button data-ajustar-horas="${materia.id}" data-passo="0.5" aria-label="Mais meia hora">+</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  const podeDividir = meta && distribuidas < meta - 0.05;
+  caixa.innerHTML = `
+    <div class="barra-plano">${pedacos}</div>
+    <div class="situacao-plano">${situacao}</div>
+    <div class="lista-plano">${linhas}</div>
+    ${podeDividir ? `<button class="botao botao-suave botao-pequeno" data-acao="dividir-horas">Dividir as ${formatarHoras(meta - distribuidas)} que faltam entre as matérias</button>` : ''}`;
+}
+
+function salvarMetaTotal() {
+  const campo = buscar('#campo-meta-total');
+  const horas = textoParaNumero(campo.value);
+  if (campo.value.trim() === '') dados.metaSemanalTotalHoras = 0;
+  else if (horas > 0 && horas <= 120) dados.metaSemanalTotalHoras = Math.round(horas * 2) / 2;
+  else { mostrarAviso('Digite um número de horas entre 1 e 120'); }
+  salvarDados();
+  atualizarTudo();
+}
+
+function ajustarHorasDaMateria(materiaId, passo) {
+  const materia = dados.materias.find(m => m.id === materiaId);
+  if (!materia) return;
+  materia.metaSemanalHoras = Math.min(100, Math.max(0.5, Math.round((materia.metaSemanalHoras + passo) * 2) / 2));
+  salvarDados();
+  atualizarTudo();
+}
+
+// Divide as horas que faltam igualmente (de meia em meia hora) entre as matérias
+function dividirHorasQueFaltam() {
+  let meiasHoras = Math.round((dados.metaSemanalTotalHoras - horasDistribuidas()) * 2);
+  let indice = 0;
+  while (meiasHoras > 0) {
+    dados.materias[indice % dados.materias.length].metaSemanalHoras += 0.5;
+    meiasHoras--; indice++;
+  }
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Horas divididas ✓');
+}
+
+function desenharMaterias() {
+  const caixa = buscar('#lista-materias');
+  if (dados.materias.length === 0) {
+    caixa.innerHTML = `<div class="cartao" style="grid-column:1/-1">${blocoVazio('livros', 'Nada por aqui ainda',
+      'Cadastre as matérias que você estuda, como matemática, biologia, inglês e redação.')}</div>`;
+    return;
+  }
+  const sessoesSemana = sessoesDaSemana();
+  caixa.innerHTML = dados.materias.map(materia => {
+    const estudadoSemana = somarMinutos(sessoesSemana.filter(sessao => sessao.materiaId === materia.id));
+    const estudadoTotal = somarMinutos(dados.sessoes.filter(sessao => sessao.materiaId === materia.id));
+    const pendencias = tarefasPendentes().filter(tarefa => tarefa.materiaId === materia.id).length
+      + revisoesParaFazer().filter(modulo => modulo.materiaId === materia.id).length;
+    const meta = materia.metaSemanalHoras * 60;
+    const porcentagem = meta ? Math.min((estudadoSemana / meta) * 100, 100) : 0;
+    const resultadoQuestoes = somarQuestoes(dados.questoes.filter(registro => registro.materiaId === materia.id));
+    return `
+      <button class="cartao cartao-materia" style="--cor-materia:${materia.cor}" data-editar-materia="${materia.id}">
+        <div class="cartao-materia-topo">
+          <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
+          <strong>${protegerTexto(materia.nome)}</strong>
+          <span class="etiqueta-suave">${Math.round(porcentagem)}%</span>
+        </div>
+        <div style="width:100%">
+          <div class="barra ${estudadoSemana >= meta && meta > 0 ? 'completa' : ''}"><i style="width:${porcentagem}%;${estudadoSemana < meta ? `background:${materia.cor}` : ''}"></i></div>
+          <div class="numeros-barra"><span>Semana: <b>${formatarDuracao(estudadoSemana)}</b></span><span>Meta: <b>${formatarDuracao(meta)}</b></span></div>
+        </div>
+        <div class="mini-numeros" style="width:100%">
+          <div class="mini-numero"><span>Estudado</span><strong>${formatarDuracao(estudadoTotal)}</strong></div>
+          <div class="mini-numero"><span>Pendências</span><strong>${pendencias}</strong></div>
+          <div class="mini-numero"><span>Acertos</span><strong class="${resultadoQuestoes.feitas ? classeDoNivel(resultadoQuestoes.porcentagem) : ''}">${resultadoQuestoes.feitas ? resultadoQuestoes.porcentagem + '%' : '—'}</strong></div>
+        </div>
+      </button>`;
+  }).join('');
+}
+
+/* ---------- 6.4 Tarefas ---------- */
+function desenharTarefas() {
+  const caixa = buscar('#lista-tarefas');
+  let lista = dados.tarefas;
+  if (filtroTarefas === 'pendentes') lista = lista.filter(tarefa => !tarefa.concluida);
+  if (filtroTarefas === 'concluidas') lista = lista.filter(tarefa => tarefa.concluida);
+
+  if (lista.length === 0) {
+    const textos = {
+      pendentes: dados.tarefas.length ? 'Nenhuma pendência. Aproveite!' : 'Cadastre tarefas, provas e entregas com o prazo de cada uma.',
+      concluidas: 'Quando você concluir uma tarefa, ela aparece aqui.',
+      todas: 'Cadastre tarefas, provas e entregas com o prazo de cada uma.',
+    };
+    caixa.innerHTML = `<div class="cartao">${blocoVazio('tarefas', 'Nada por aqui ainda', textos[filtroTarefas])}</div>`;
+    return;
+  }
+
+  // Pendentes por prazo (mais próximo primeiro), concluídas no fim
+  lista = [...lista].sort((a, b) => {
+    if (a.concluida !== b.concluida) return a.concluida ? 1 : -1;
+    if (a.concluida) return (b.concluidaEm || 0) - (a.concluidaEm || 0);
+    return a.prazo.localeCompare(b.prazo);
+  });
+
+  // Agrupa as pendentes em "Atrasadas", "Esta semana" e "Mais pra frente"
+  const grupos = [];
+  const adicionarAoGrupo = (nome, tarefa) => {
+    let grupo = grupos.find(g => g.nome === nome);
+    if (!grupo) { grupo = { nome, tarefas: [] }; grupos.push(grupo); }
+    grupo.tarefas.push(tarefa);
+  };
+  for (const tarefa of lista) {
+    if (tarefa.concluida) adicionarAoGrupo('Concluídas', tarefa);
+    else if (diasAte(tarefa.prazo) < 0) adicionarAoGrupo('Atrasadas', tarefa);
+    else if (diasAte(tarefa.prazo) <= 7) adicionarAoGrupo('Próximos 7 dias', tarefa);
+    else adicionarAoGrupo('Mais pra frente', tarefa);
+  }
+
+  caixa.className = 'lista-tarefas';
+  caixa.innerHTML = grupos.map(grupo => `
+    <p class="grupo-titulo">${grupo.nome} (${grupo.tarefas.length})</p>
+    <div class="cartao">${grupo.tarefas.map(tarefa => desenharItemTarefa(tarefa, true)).join('')}</div>`).join('');
+}
+
+
+/* ---------- 6.5 Revisões ---------- */
+function mostrarSubtelaTarefas(nome) {
+  subtelaTarefas = nome;
+  buscar('#subtela-lista').hidden = nome !== 'lista';
+  buscar('#subtela-revisoes').hidden = nome !== 'revisoes';
+  buscarTodos('.subaba').forEach(botao => botao.classList.toggle('ativa', botao.dataset.subtela === nome));
+}
+
+function desenharRevisoes() {
+  // Bolinha com quantas revisões estão para fazer hoje
+  const paraFazer = revisoesParaFazer().length;
+  const contador = buscar('#contador-revisoes');
+  contador.hidden = paraFazer === 0;
+  contador.textContent = paraFazer;
+
+  const caixa = buscar('#lista-revisoes');
+  if (dados.modulos.length === 0) {
+    caixa.innerHTML = `<div class="cartao">${blocoVazio('repetir', 'Nada por aqui ainda',
+      'Quando terminar um módulo, toque em “+ Terminei um módulo” para agendar as revisões.')}</div>`;
+    return;
+  }
+
+  // Ordena pela data da próxima revisão e separa em grupos
+  const modulos = dados.modulos
+    .map(modulo => ({ modulo, revisao: proximaRevisao(modulo) }))
+    .sort((a, b) => a.revisao.prazo.localeCompare(b.revisao.prazo));
+
+  const grupos = [
+    { nome: 'Atrasadas', filtro: dias => dias < 0 },
+    { nome: 'Para hoje', filtro: dias => dias === 0 },
+    { nome: 'Próximos 7 dias', filtro: dias => dias > 0 && dias <= 7 },
+    { nome: 'Mais pra frente', filtro: dias => dias > 7 },
+  ];
+
+  caixa.innerHTML = grupos.map(grupo => {
+    const doGrupo = modulos.filter(item => grupo.filtro(diasAte(item.revisao.prazo)));
+    if (doGrupo.length === 0) return '';
+    return `<p class="grupo-titulo">${grupo.nome} (${doGrupo.length})</p>` +
+      doGrupo.map(item => desenharCartaoRevisao(item.modulo, item.revisao)).join('');
+  }).join('');
+}
+
+function desenharCartaoRevisao(modulo, revisao) {
+  const materia = buscarMateria(modulo.materiaId);
+  const selo = seloDoPrazo({ prazo: revisao.prazo, concluida: false });
+  const podeMarcar = diasAte(revisao.prazo) <= 0;
+
+  // Linha do tempo: revisões feitas (✓), a próxima (destacada) e mais algumas futuras
+  const quantidadeEtapas = Math.max(DIAS_DAS_REVISOES.length + 1, revisao.indice + 2);
+  let etapas = '';
+  for (let indice = 0; indice < quantidadeEtapas; indice++) {
+    const feitaEm = modulo.revisoesFeitas[indice];
+    const classe = feitaEm ? 'feita' : indice === revisao.indice ? 'proxima' : '';
+    const dica = feitaEm ? `Feita em ${formatarDataCurta(feitaEm)}` : nomeDaRevisao(indice);
+    etapas += `<span class="etapa ${classe}" title="${dica}">${feitaEm ? '✓ ' : ''}${rotuloCurtoDaRevisao(indice)}</span>`;
+  }
+
+  return `
+    <div class="cartao cartao-revisao">
+      <div class="cartao-revisao-topo">
+        <button class="caixa-marcar" data-revisar-modulo="${modulo.id}"
+          aria-label="Marcar ${revisao.nome.toLowerCase()} como feita"
+          title="${podeMarcar ? 'Marcar como feita' : 'Ainda não chegou o dia, mas você pode adiantar'}"></button>
+        <div class="cartao-revisao-texto">
+          <span class="proxima">${icone('repetir')} ${revisao.nome}</span>
+          <strong>${protegerTexto(modulo.nome)}</strong>
+          <small>${materia.emoji} ${protegerTexto(materia.nome)} · terminado em ${formatarDataCurta(modulo.concluidoEm)}</small>
+        </div>
+        <span class="selo ${selo.classe}">${selo.texto}</span>
+      </div>
+      <div class="linha-do-tempo">${etapas}<span class="etapa">a cada 30d…</span></div>
+      ${textoQuestoesDoModulo(modulo)}
+      <div class="acoes-revisao">
+        <button class="botao botao-suave" data-registrar-questoes-modulo="${modulo.id}">Questões</button>
+        <button class="botao botao-suave" data-editar-modulo="${modulo.id}">Editar</button>
+        ${modulo.revisoesFeitas.length ? `<button class="botao botao-suave" data-desfazer-revisao="${modulo.id}">Desfazer</button>` : ''}
+      </div>
+    </div>`;
+}
+
+
+/* ---------- 6.6 Desempenho (questões) ---------- */
+
+// Soma questões feitas e acertos de uma lista de registros
+function somarQuestoes(registros) {
+  const feitas = registros.reduce((total, registro) => total + registro.feitas, 0);
+  const acertos = registros.reduce((total, registro) => total + registro.acertos, 0);
+  return { feitas, acertos, erros: feitas - acertos, porcentagem: feitas ? Math.round((acertos / feitas) * 100) : 0 };
+}
+
+// Bom (70% ou mais), médio (50% a 69%) ou fraco (abaixo de 50%)
+function classeDoNivel(porcentagem) {
+  if (porcentagem >= 70) return 'nivel-bom';
+  if (porcentagem >= 50) return 'nivel-medio';
+  return 'nivel-fraco';
+}
+
+// Registros dentro do período escolhido (tudo, 30 ou 7 dias)
+function questoesDoPeriodo() {
+  if (periodoDesempenho === 'tudo') return dados.questoes;
+  const inicio = dataParaTexto(somarDias(textoParaData(hojeTexto()), -(Number(periodoDesempenho) - 1)));
+  return dados.questoes.filter(registro => registro.data >= inicio);
+}
+
+// Gráfico de pizza (rosca) feito com SVG: fatia verde = acertos, fatia rosa = erros
+function desenharPizza(acertos, erros, tamanho = 180, comTexto = true) {
+  const total = acertos + erros;
+  const raio = 70, grossura = comTexto ? 34 : 40;
+  const circunferencia = 2 * Math.PI * raio;
+  const fatiaAcertos = total ? (acertos / total) * circunferencia : 0;
+  const porcentagem = total ? Math.round((acertos / total) * 100) : 0;
+  return `
+    <svg class="pizza" width="${tamanho}" height="${tamanho}" viewBox="0 0 180 180" role="img"
+      aria-label="${acertos} acertos e ${erros} erros (${porcentagem}% de acerto)">
+      <circle cx="90" cy="90" r="${raio}" fill="none" style="stroke:var(--grafico-erro)" stroke-width="${grossura}"/>
+      <circle cx="90" cy="90" r="${raio}" fill="none" style="stroke:var(--grafico-acerto)" stroke-width="${grossura}"
+        stroke-dasharray="${fatiaAcertos} ${circunferencia - fatiaAcertos}" transform="rotate(-90 90 90)"/>
+      ${comTexto
+        ? `<text x="90" y="92" text-anchor="middle" class="pizza-porcentagem">${porcentagem}%</text>
+           <text x="90" y="112" text-anchor="middle" class="pizza-rotulo">de acerto</text>`
+        : `<text x="90" y="104" text-anchor="middle" class="pizza-porcentagem" style="font-size:40px">${porcentagem}%</text>`}
+    </svg>`;
+}
+
+// Linha de texto com o resultado das questões de um módulo (no cartão de revisão)
+function textoQuestoesDoModulo(modulo) {
+  const resultado = somarQuestoes(dados.questoes.filter(registro => registro.moduloId === modulo.id));
+  if (!resultado.feitas) return '<p class="resumo-questoes-modulo">Nenhuma questão registrada ainda</p>';
+  return `<p class="resumo-questoes-modulo">${resultado.feitas} questões · ✓ ${resultado.acertos} · ✕ ${resultado.erros} ·
+    <span class="${classeDoNivel(resultado.porcentagem)}">${resultado.porcentagem}% de acerto</span></p>`;
+}
+
+function desenharDesempenho() {
+  const registros = questoesDoPeriodo();
+  const textoPeriodo = { tudo: '', 30: ' nos últimos 30 dias', 7: ' nos últimos 7 dias' }[periodoDesempenho];
+  const vazio = (nomeDoIcone, texto) => blocoVazio(nomeDoIcone, 'Nada por aqui ainda', texto);
+  const textoVazio = dados.questoes.length
+    ? `Nenhuma questão registrada${textoPeriodo}.`
+    : 'Registre as questões que você resolve em cada módulo para ver seus acertos e erros.';
+
+  // --- Pizza geral ---
+  const geral = somarQuestoes(registros);
+  buscar('#pizza-geral').innerHTML = geral.feitas === 0 ? vazio('pizza', textoVazio) : `
+    <div class="pizza-com-numeros">
+      ${desenharPizza(geral.acertos, geral.erros)}
+      <div class="numeros-questoes">
+        <div class="numero-questao"><span>Feitas</span><strong>${geral.feitas}</strong></div>
+        <div class="numero-questao acertos"><span><i class="bolinha" style="background:var(--grafico-acerto)"></i>Acertos</span><strong>${geral.acertos}</strong></div>
+        <div class="numero-questao erros"><span><i class="bolinha" style="background:var(--grafico-erro)"></i>Erros</span><strong>${geral.erros}</strong></div>
+      </div>
+    </div>`;
+
+  // --- Ranking das matérias (melhor → pior) ---
+  const porMateria = dados.materias
+    .map(materia => ({ materia, ...somarQuestoes(registros.filter(registro => registro.materiaId === materia.id)) }))
+    .filter(item => item.feitas > 0)
+    .sort((a, b) => b.porcentagem - a.porcentagem || b.feitas - a.feitas);
+
+  if (porMateria.length === 0) {
+    buscar('#ranking-materias').innerHTML = vazio('trofeu', textoVazio);
+  } else {
+    const melhor = porMateria[0];
+    const pior = porMateria[porMateria.length - 1];
+    const destaques = porMateria.length > 1 ? `
+      <div class="destaques-ranking">
+        <div class="destaque melhor"><span>Melhor matéria</span><strong>${melhor.materia.emoji} ${protegerTexto(melhor.materia.nome)}</strong><small>${melhor.porcentagem}% de acerto</small></div>
+        <div class="destaque pior"><span>Precisa de atenção</span><strong>${pior.materia.emoji} ${protegerTexto(pior.materia.nome)}</strong><small>${pior.porcentagem}% de acerto</small></div>
+      </div>` : '';
+    buscar('#ranking-materias').innerHTML = destaques + porMateria.map((item, posicao) => `
+      <div class="linha-ranking">
+        <span class="posicao">${posicao + 1}º</span>
+        <span class="emoji-materia" style="background:${item.materia.cor}40">${item.materia.emoji}</span>
+        <div>
+          <div class="linha-ranking-nome"><span>${protegerTexto(item.materia.nome)}</span><small>${item.acertos}/${item.feitas}</small></div>
+          <div class="barra ${classeDoNivel(item.porcentagem)}"><i style="width:${item.porcentagem}%"></i></div>
+        </div>
+        <span class="porcentagem-acerto ${classeDoNivel(item.porcentagem)}">${item.porcentagem}%</span>
+      </div>`).join('');
+  }
+
+  // --- Por módulo ---
+  const porModulo = dados.modulos
+    .map(modulo => ({ modulo, ...somarQuestoes(registros.filter(registro => registro.moduloId === modulo.id)) }))
+    .filter(item => item.feitas > 0)
+    .sort((a, b) => a.porcentagem - b.porcentagem); // pior primeiro
+
+  buscar('#desempenho-modulos').innerHTML = porModulo.length === 0 ? vazio('caixa', textoVazio) :
+    `<div class="grade-modulos">${porModulo.map(item => {
+      const materia = buscarMateria(item.modulo.materiaId);
+      return `
+        <div class="cartao-modulo-questoes">
+          ${desenharPizza(item.acertos, item.erros, 64, false)}
+          <div class="item-focar-texto">
+            <strong>${protegerTexto(item.modulo.nome)}</strong>
+            <small>${materia.emoji} ${protegerTexto(materia.nome)}</small>
+            <small>${item.feitas} feitas · ✓ ${item.acertos} · ✕ ${item.erros}</small>
+          </div>
+          <button class="botao-remover" data-registrar-questoes-modulo="${item.modulo.id}" aria-label="Registrar questões neste módulo" title="Registrar questões">+</button>
+        </div>`;
+    }).join('')}</div>`;
+
+  // --- Onde focar: módulos abaixo de 70% (com pelo menos 5 questões) ---
+  const paraMelhorar = porModulo.filter(item => item.porcentagem < 70 && item.feitas >= 5).slice(0, 3);
+  let ondeFocar;
+  if (geral.feitas === 0) {
+    ondeFocar = '<p class="dica sem-margem">Quando houver questões registradas, eu mostro aqui os módulos que mais precisam de revisão.</p>';
+  } else if (paraMelhorar.length === 0) {
+    ondeFocar = '<p class="dica sem-margem">Todos os seus módulos estão com 70% ou mais de acerto. Continue fazendo as revisões em dia!</p>';
+  } else {
+    ondeFocar = `<p class="dica">Estes módulos estão abaixo de 70% de acerto. Refaça a teoria, revise os erros e resolva mais questões deles:</p>` +
+      paraMelhorar.map(item => {
+        const materia = buscarMateria(item.modulo.materiaId);
+        return `
+          <div class="item-focar">
+            <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
+            <div class="item-focar-texto">
+              <strong>${protegerTexto(item.modulo.nome)}</strong>
+              <small>${item.erros} erros em ${item.feitas} questões</small>
+            </div>
+            <span class="porcentagem-acerto ${classeDoNivel(item.porcentagem)}">${item.porcentagem}%</span>
+          </div>`;
+      }).join('');
+  }
+  buscar('#onde-focar').innerHTML = ondeFocar;
+
+  // --- Histórico ---
+  const ultimos = [...registros].sort((a, b) => b.data.localeCompare(a.data) || (b.criadoEm || 0) - (a.criadoEm || 0)).slice(0, 10);
+  buscar('#historico-questoes').innerHTML = ultimos.length === 0 ? vazio('nota', textoVazio) : ultimos.map(registro => {
+    const materia = buscarMateria(registro.materiaId);
+    const modulo = dados.modulos.find(m => m.id === registro.moduloId);
+    const porcentagem = Math.round((registro.acertos / registro.feitas) * 100);
+    const quando = diasAte(registro.data) === 0 ? 'Hoje' : diasAte(registro.data) === -1 ? 'Ontem' : formatarDataCurta(registro.data);
+    return `
+      <div class="item-sessao">
+        <span class="emoji-materia" style="background:${materia.cor}40">${materia.emoji}</span>
+        <div class="item-sessao-texto">
+          <strong>${modulo ? protegerTexto(modulo.nome) : protegerTexto(materia.nome) + ' (geral)'}</strong>
+          <small>${quando} · ✓ ${registro.acertos} de ${registro.feitas} · ✕ ${registro.feitas - registro.acertos}</small>
+        </div>
+        <span class="porcentagem-acerto ${classeDoNivel(porcentagem)}">${porcentagem}%</span>
+        <button class="botao-remover" data-remover-questoes="${registro.id}" aria-label="Remover registro">✕</button>
+      </div>`;
+  }).join('');
+}
+
+
+/* =========================================================
+   7. JANELAS E FORMULÁRIOS
+   ========================================================= */
+
+/* ---------- 7.1 Matéria ---------- */
+function desenharSeletoresMateria() {
+  buscar('#seletor-emoji').innerHTML = EMOJIS_MATERIA.map(emoji =>
+    `<button type="button" class="opcao-emoji ${emoji === emojiEscolhido ? 'selecionada' : ''}" data-emoji="${emoji}">${emoji}</button>`).join('');
+  buscar('#seletor-cor').innerHTML = CORES_MATERIA.map(cor =>
+    `<button type="button" class="opcao-cor ${cor === corEscolhida ? 'selecionada' : ''}" data-cor="${cor}" style="background:${cor}" aria-label="Cor ${cor}"></button>`).join('');
+}
+
+function abrirJanelaMateria(materia = null) {
+  materiaEmEdicao = materia;
+  const formulario = buscar('#formulario-materia');
+  formulario.reset();
+  buscar('#erro-materia').hidden = true;
+  buscar('#titulo-janela-materia').textContent = materia ? 'Editar matéria' : 'Nova matéria';
+  buscar('#botao-excluir-materia').hidden = !materia;
+  formulario.nome.value = materia ? materia.nome : '';
+  formulario.metaSemanal.value = materia ? String(materia.metaSemanalHoras).replace('.', ',') : '';
+  emojiEscolhido = materia ? materia.emoji : EMOJIS_MATERIA[dados.materias.length % EMOJIS_MATERIA.length];
+  corEscolhida = materia ? materia.cor : CORES_MATERIA[dados.materias.length % CORES_MATERIA.length];
+  desenharSeletoresMateria();
+  buscar('#janela-materia').showModal();
+}
+
+function salvarMateria(evento) {
+  const formulario = evento.target;
+  const metaSemanalHoras = textoParaNumero(formulario.metaSemanal.value);
+  if (!(metaSemanalHoras > 0) || metaSemanalHoras > 100) {
+    evento.preventDefault();
+    const erro = buscar('#erro-materia');
+    erro.textContent = 'Digite uma meta semanal entre 0,5 e 100 horas.';
+    erro.hidden = false;
+    return;
+  }
+  const materia = {
+    id: materiaEmEdicao ? materiaEmEdicao.id : criarId(),
+    nome: formulario.nome.value.trim(),
+    emoji: emojiEscolhido,
+    cor: corEscolhida,
+    metaSemanalHoras,
+  };
+  if (materiaEmEdicao) {
+    dados.materias[dados.materias.findIndex(m => m.id === materia.id)] = materia;
+  } else {
+    dados.materias.push(materia);
+  }
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso(materiaEmEdicao ? 'Matéria atualizada ✓' : 'Matéria criada');
+}
+
+async function excluirMateria() {
+  if (!materiaEmEdicao) return;
+  if (cronometro.fase !== 'parado' && cronometro.materiaId === materiaEmEdicao.id) {
+    return mostrarAviso('Pare o cronômetro desta matéria antes de excluir');
+  }
+  const quantidadeSessoes = dados.sessoes.filter(s => s.materiaId === materiaEmEdicao.id).length;
+  const quantidadeTarefas = dados.tarefas.filter(t => t.materiaId === materiaEmEdicao.id).length;
+  const quantidadeModulos = dados.modulos.filter(m => m.materiaId === materiaEmEdicao.id).length;
+  const detalhes = quantidadeSessoes || quantidadeTarefas || quantidadeModulos
+    ? ` As ${quantidadeSessoes} sessões, ${quantidadeTarefas} tarefas, ${quantidadeModulos} módulos e as questões registradas dela também serão apagados.` : '';
+  if (!(await pedirConfirmacao(`Excluir a matéria "${materiaEmEdicao.nome}"?${detalhes}`))) return;
+
+  const id = materiaEmEdicao.id;
+  dados.materias = dados.materias.filter(m => m.id !== id);
+  dados.sessoes = dados.sessoes.filter(s => s.materiaId !== id);
+  dados.tarefas = dados.tarefas.filter(t => t.materiaId !== id);
+  dados.modulos = dados.modulos.filter(m => m.materiaId !== id);
+  dados.questoes = dados.questoes.filter(q => q.materiaId !== id);
+  salvarDados();
+  atualizarTudo();
+  buscar('#janela-materia').close();
+  mostrarAviso('Matéria excluída');
+}
+
+/* ---------- 7.2 Tarefa ---------- */
+function abrirJanelaTarefa(tarefa = null) {
+  if (!tarefa && dados.materias.length === 0) {
+    mostrarAviso('Cadastre uma matéria primeiro');
+    return mostrarTela('materias');
+  }
+  tarefaEmEdicao = tarefa;
+  const formulario = buscar('#formulario-tarefa');
+  formulario.reset();
+  buscar('#titulo-janela-tarefa').textContent = tarefa ? 'Editar' : 'Nova tarefa, prova ou entrega';
+  buscar('#botao-excluir-tarefa').hidden = !tarefa;
+  formulario.tipo.value = tarefa ? tarefa.tipo : 'tarefa';
+  formulario.titulo.value = tarefa ? tarefa.titulo : '';
+  formulario.materia.value = tarefa ? tarefa.materiaId : dados.materias[0].id;
+  formulario.prazo.value = tarefa ? tarefa.prazo : dataParaTexto(somarDias(new Date(), 1));
+  buscar('#janela-tarefa').showModal();
+}
+
+function salvarTarefa(evento) {
+  const formulario = evento.target;
+  const tarefa = {
+    id: tarefaEmEdicao ? tarefaEmEdicao.id : criarId(),
+    titulo: formulario.titulo.value.trim(),
+    tipo: formulario.tipo.value,
+    materiaId: formulario.materia.value,
+    prazo: formulario.prazo.value,
+    concluida: tarefaEmEdicao ? tarefaEmEdicao.concluida : false,
+    concluidaEm: tarefaEmEdicao ? tarefaEmEdicao.concluidaEm : null,
+    anotacoes: tarefaEmEdicao ? (tarefaEmEdicao.anotacoes || []) : [],
+  };
+  if (tarefaEmEdicao) {
+    dados.tarefas[dados.tarefas.findIndex(t => t.id === tarefa.id)] = tarefa;
+  } else {
+    dados.tarefas.push(tarefa);
+  }
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso(tarefaEmEdicao ? 'Atualizado ✓' : 'Adicionado à lista ✓');
+}
+
+async function excluirTarefa() {
+  if (!tarefaEmEdicao) return;
+  if (!(await pedirConfirmacao(`Excluir "${tarefaEmEdicao.titulo}"?`))) return;
+  dados.tarefas = dados.tarefas.filter(t => t.id !== tarefaEmEdicao.id);
+  salvarDados();
+  atualizarTudo();
+  buscar('#janela-tarefa').close();
+  mostrarAviso('Excluído');
+}
+
+function marcarTarefa(id) {
+  const tarefa = dados.tarefas.find(t => t.id === id);
+  if (!tarefa) return;
+  tarefa.concluida = !tarefa.concluida;
+  tarefa.concluidaEm = tarefa.concluida ? Date.now() : null;
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso(tarefa.concluida ? 'Concluída! Mandou bem' : 'Voltou para pendentes');
+}
+
+/* ---------- 7.2.1 Anotações da tarefa ("onde eu parei") ---------- */
+function abrirJanelaAnotacao(tarefaId) {
+  tarefaDaAnotacao = dados.tarefas.find(t => t.id === tarefaId);
+  if (!tarefaDaAnotacao) return;
+  const formulario = buscar('#formulario-anotacao');
+  formulario.reset();
+  buscar('#erro-anotacao').hidden = true;
+  const materia = buscarMateria(tarefaDaAnotacao.materiaId);
+  buscar('#tarefa-da-anotacao').textContent = `${materia.emoji} ${tarefaDaAnotacao.titulo}`;
+  // Mostra onde você parou da última vez como dica no campo
+  const comPagina = tarefaDaAnotacao.anotacoes.filter(a => a.pagina);
+  const ultimaPagina = comPagina[comPagina.length - 1];
+  formulario.pagina.placeholder = ultimaPagina
+    ? `Da última vez: ${ultimaPagina.pagina}`
+    : 'Ex.: pág. 42 do PDF, aula 3, vídeo 15:20';
+  desenharHistoricoAnotacoes();
+  buscar('#janela-anotacao').showModal();
+}
+
+function desenharHistoricoAnotacoes() {
+  const caixa = buscar('#historico-anotacoes');
+  const anotacoes = [...tarefaDaAnotacao.anotacoes].reverse(); // mais recente primeiro
+  if (anotacoes.length === 0) { caixa.innerHTML = ''; return; }
+  caixa.innerHTML = `<p class="grupo-titulo">Anotações anteriores (${anotacoes.length})</p>` + anotacoes.map(anotacao => `
+    <div class="item-anotacao">
+      <div class="item-anotacao-texto">
+        <small>${quandoFoi(anotacao.data)}</small>
+        ${anotacao.pagina ? `<strong>${icone('marcador')} ${protegerTexto(anotacao.pagina)}</strong>` : ''}
+        ${anotacao.texto ? `<p>${protegerTexto(anotacao.texto)}</p>` : ''}
+      </div>
+      <button type="button" class="botao-remover" data-remover-anotacao="${anotacao.id}" aria-label="Apagar anotação">✕</button>
+    </div>`).join('');
+}
+
+function salvarAnotacao(evento) {
+  const formulario = evento.target;
+  const pagina = formulario.pagina.value.trim();
+  const texto = formulario.texto.value.trim();
+  if (!pagina && !texto) {
+    evento.preventDefault();
+    const erro = buscar('#erro-anotacao');
+    erro.textContent = 'Escreva onde parou ou alguma observação.';
+    erro.hidden = false;
+    return;
+  }
+  tarefaDaAnotacao.anotacoes.push({ id: criarId(), data: hojeTexto(), pagina, texto, criadaEm: Date.now() });
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Anotação salva');
+}
+
+async function removerAnotacao(anotacaoId) {
+  if (!tarefaDaAnotacao) return;
+  if (!(await pedirConfirmacao('Apagar esta anotação?', 'Apagar'))) return;
+  tarefaDaAnotacao.anotacoes = tarefaDaAnotacao.anotacoes.filter(a => a.id !== anotacaoId);
+  salvarDados();
+  atualizarTudo();
+  desenharHistoricoAnotacoes();
+  mostrarAviso('Anotação apagada');
+}
+
+/* ---------- 7.3 Módulo e revisões ---------- */
+function abrirJanelaModulo(modulo = null) {
+  if (!modulo && dados.materias.length === 0) {
+    mostrarAviso('Cadastre uma matéria primeiro');
+    return mostrarTela('materias');
+  }
+  moduloEmEdicao = modulo;
+  const formulario = buscar('#formulario-modulo');
+  formulario.reset();
+  buscar('#titulo-janela-modulo').textContent = modulo ? 'Editar módulo' : 'Terminei um módulo';
+  buscar('#botao-excluir-modulo').hidden = !modulo;
+  formulario.nome.value = modulo ? modulo.nome : '';
+  formulario.materia.value = modulo ? modulo.materiaId : dados.materias[0].id;
+  formulario.concluidoEm.value = modulo ? modulo.concluidoEm : hojeTexto();
+  mostrarPreviaRevisoes();
+  buscar('#janela-modulo').showModal();
+}
+
+// Mostra as datas das revisões enquanto a pessoa escolhe a data de conclusão
+function mostrarPreviaRevisoes() {
+  const data = buscar('#formulario-modulo').concluidoEm.value;
+  if (!data) { buscar('#previa-revisoes').textContent = ''; return; }
+  const datas = [0, 1, 2, 3, 4].map(indice =>
+    `${diasDaRevisao(indice)}d: ${formatarDataCurta(dataParaTexto(somarDias(textoParaData(data), diasDaRevisao(indice))))}`);
+  buscar('#previa-revisoes').textContent = `Revisões: ${datas.join(' · ')} · e depois a cada 30 dias.`;
+}
+
+function salvarModulo(evento) {
+  const formulario = evento.target;
+  if (formulario.concluidoEm.value > hojeTexto()) {
+    evento.preventDefault();
+    return mostrarAviso('A data de conclusão não pode ser no futuro');
+  }
+  const modulo = {
+    id: moduloEmEdicao ? moduloEmEdicao.id : criarId(),
+    nome: formulario.nome.value.trim(),
+    materiaId: formulario.materia.value,
+    concluidoEm: formulario.concluidoEm.value,
+    revisoesFeitas: moduloEmEdicao ? moduloEmEdicao.revisoesFeitas : [],
+  };
+  if (moduloEmEdicao) {
+    dados.modulos[dados.modulos.findIndex(m => m.id === modulo.id)] = modulo;
+    // Se a matéria do módulo mudou, as questões dele acompanham
+    dados.questoes.forEach(registro => { if (registro.moduloId === modulo.id) registro.materiaId = modulo.materiaId; });
+  } else {
+    dados.modulos.push(modulo);
+  }
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso(moduloEmEdicao ? 'Módulo atualizado ✓' : 'Módulo concluído! Revisões agendadas');
+}
+
+async function excluirModulo() {
+  if (!moduloEmEdicao) return;
+  if (!(await pedirConfirmacao(`Excluir o módulo "${moduloEmEdicao.nome}"? As revisões e as questões registradas nele também serão apagadas.`))) return;
+  dados.modulos = dados.modulos.filter(m => m.id !== moduloEmEdicao.id);
+  dados.questoes = dados.questoes.filter(q => q.moduloId !== moduloEmEdicao.id);
+  salvarDados();
+  atualizarTudo();
+  buscar('#janela-modulo').close();
+  mostrarAviso('Módulo excluído');
+}
+
+async function marcarRevisaoFeita(id) {
+  const modulo = dados.modulos.find(m => m.id === id);
+  if (!modulo) return;
+  const revisao = proximaRevisao(modulo);
+  const diasQueFaltam = diasAte(revisao.prazo);
+  if (diasQueFaltam > 0 && !(await pedirConfirmacao(
+    `A ${revisao.nome.toLowerCase()} é só ${diasQueFaltam === 1 ? 'amanhã' : `daqui a ${diasQueFaltam} dias`}. Marcar como feita mesmo assim?`, 'Marcar'))) return;
+
+  modulo.revisoesFeitas.push(hojeTexto());
+  salvarDados();
+  atualizarTudo();
+  const seguinte = proximaRevisao(modulo);
+  mostrarAviso(`Revisão feita! Próxima: ${formatarDataCurta(seguinte.prazo)}`);
+}
+
+function desfazerUltimaRevisao(id) {
+  const modulo = dados.modulos.find(m => m.id === id);
+  if (!modulo || modulo.revisoesFeitas.length === 0) return;
+  modulo.revisoesFeitas.pop();
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Última revisão desfeita');
+}
+
+/* ---------- 7.4 Sessão manual ---------- */
+function salvarSessaoManual(evento) {
+  evento.preventDefault();
+  const formulario = evento.target;
+  const minutos = Math.round(Number(formulario.minutos.value));
+  if (!formulario.materia.value) return mostrarAviso('Cadastre uma matéria primeiro');
+  if (!(minutos >= 1 && minutos <= 720)) return mostrarAviso('Digite entre 1 e 720 minutos');
+  if (formulario.data.value > hojeTexto()) return mostrarAviso('A data não pode ser no futuro');
+
+  registrarSessao(formulario.materia.value, minutos, formulario.data.value || hojeTexto(), 'manual');
+  formulario.minutos.value = '';
+  atualizarTudo();
+  mostrarAviso(`${formatarDuracao(minutos)} registrados ✓`);
+}
+
+async function removerSessao(id) {
+  if (!(await pedirConfirmacao('Remover esta sessão do histórico?', 'Remover'))) return;
+  dados.sessoes = dados.sessoes.filter(sessao => sessao.id !== id);
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Sessão removida');
+}
+
+
+/* ---------- 7.5 Questões ---------- */
+let moduloPreSelecionado = '';
+
+function abrirJanelaQuestoes(moduloId = '') {
+  if (dados.materias.length === 0) {
+    mostrarAviso('Cadastre uma matéria primeiro');
+    return mostrarTela('materias');
+  }
+  const formulario = buscar('#formulario-questoes');
+  formulario.reset();
+  buscar('#erro-questoes').hidden = true;
+  const modulo = dados.modulos.find(m => m.id === moduloId);
+  formulario.materia.value = modulo ? modulo.materiaId : (formulario.materia.value || dados.materias[0].id);
+  moduloPreSelecionado = modulo ? modulo.id : '';
+  preencherModulosDaMateria();
+  formulario.data.value = hojeTexto();
+  mostrarPreviaQuestoes();
+  buscar('#janela-questoes').showModal();
+}
+
+// A lista de módulos muda conforme a matéria escolhida
+function preencherModulosDaMateria() {
+  const formulario = buscar('#formulario-questoes');
+  const modulosDaMateria = dados.modulos.filter(m => m.materiaId === formulario.materia.value);
+  buscar('#campo-modulo-questoes').innerHTML = '<option value="">Geral (sem módulo)</option>' +
+    modulosDaMateria.map(m => `<option value="${m.id}">${protegerTexto(m.nome)}</option>`).join('');
+  if (modulosDaMateria.some(m => m.id === moduloPreSelecionado)) formulario.modulo.value = moduloPreSelecionado;
+}
+
+// Mostra erros e aproveitamento enquanto a pessoa digita
+function mostrarPreviaQuestoes() {
+  const formulario = buscar('#formulario-questoes');
+  const feitas = Number(formulario.feitas.value);
+  const acertos = Number(formulario.acertos.value);
+  const caixa = buscar('#previa-questoes');
+  if (!formulario.feitas.value || formulario.acertos.value === '' || acertos > feitas) { caixa.innerHTML = ''; return; }
+  const porcentagem = Math.round((acertos / feitas) * 100);
+  caixa.innerHTML = `<span class="acertos">✓ ${acertos} certas</span><span class="erros">✕ ${feitas - acertos} erradas</span>
+    <span class="${classeDoNivel(porcentagem)}">${porcentagem}% de acerto</span>`;
+}
+
+function salvarQuestoes(evento) {
+  const formulario = evento.target;
+  const feitas = Math.round(Number(formulario.feitas.value));
+  const acertos = Math.round(Number(formulario.acertos.value));
+  const erro = buscar('#erro-questoes');
+  const mensagens = [];
+  if (!(feitas >= 1)) mensagens.push('Digite quantas questões você fez.');
+  else if (!(acertos >= 0)) mensagens.push('Digite quantas você acertou (pode ser 0).');
+  else if (acertos > feitas) mensagens.push('Os acertos não podem ser mais do que as questões feitas.');
+  if (formulario.data.value > hojeTexto()) mensagens.push('A data não pode ser no futuro.');
+  if (mensagens.length) {
+    evento.preventDefault();
+    erro.textContent = mensagens[0];
+    erro.hidden = false;
+    return;
+  }
+  dados.questoes.push({
+    id: criarId(),
+    materiaId: formulario.materia.value,
+    moduloId: formulario.modulo.value,
+    data: formulario.data.value || hojeTexto(),
+    feitas,
+    acertos,
+    criadoEm: Date.now(),
+  });
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso(`${acertos} de ${feitas} certas (${Math.round((acertos / feitas) * 100)}%) ✓`);
+}
+
+async function removerQuestoes(id) {
+  if (!(await pedirConfirmacao('Remover este registro de questões?', 'Remover'))) return;
+  dados.questoes = dados.questoes.filter(registro => registro.id !== id);
+  salvarDados();
+  atualizarTudo();
+  mostrarAviso('Registro removido');
+}
+
+
+/* =========================================================
+   8. DADOS DE EXEMPLO
+   ========================================================= */
+
+async function carregarDadosDeExemplo() {
+  const temDados = dados.materias.length || dados.sessoes.length || dados.tarefas.length || dados.modulos.length || dados.questoes.length;
+  if (temDados && !(await pedirConfirmacao('Isso vai substituir os seus dados atuais pelos dados de exemplo. Continuar?', 'Substituir'))) return;
+  if (cronometro.fase !== 'parado') {
+    cronometro = criarCronometroParado();
+    salvarCronometro();
+  }
+
+  const materias = [
+    { id: 'mat', nome: 'Matemática', emoji: '📐', cor: '#5b7db1', metaSemanalHoras: 5 },
+    { id: 'bio', nome: 'Biologia', emoji: '🧬', cor: '#4f9a86', metaSemanalHoras: 3 },
+    { id: 'ing', nome: 'Inglês', emoji: '🗣️', cor: '#4f97b5', metaSemanalHoras: 2.5 },
+    { id: 'red', nome: 'Redação', emoji: '✍️', cor: '#c28a4e', metaSemanalHoras: 2 },
+  ];
+
+  // Gerador "aleatório" que sempre dá o mesmo resultado
+  let semente = 7;
+  const aleatorio = () => (semente = (semente * 16807) % 2147483647) / 2147483647;
+  const escolher = lista => lista[Math.floor(aleatorio() * lista.length)];
+
+  const hoje = textoParaData(hojeTexto());
+  const sessoes = [];
+  // 45 dias de histórico; os últimos 8 dias seguidos (sequência), com 2 dias de folga antes
+  for (let diasAtras = 45; diasAtras >= 0; diasAtras--) {
+    if (diasAtras === 8 || diasAtras === 9 || (diasAtras > 9 && aleatorio() < 0.3)) continue;
+    const data = dataParaTexto(somarDias(hoje, -diasAtras));
+    const quantidade = diasAtras === 0 ? 2 : 1 + Math.floor(aleatorio() * 3);
+    for (let i = 0; i < quantidade; i++) {
+      sessoes.push({
+        id: criarId() + sessoes.length,
+        materiaId: escolher(['mat', 'mat', 'bio', 'ing', 'red']),
+        minutos: escolher([25, 25, 50, 15, 40, 30]),
+        data,
+        criadaEm: Date.now() - diasAtras * 86400000 + i * 1000,
+        origem: aleatorio() < 0.8 ? 'cronometro' : 'manual',
+      });
+    }
+  }
+
+  const prazo = dias => dataParaTexto(somarDias(hoje, dias));
+  const tarefas = [
+    { titulo: 'Lista de exercícios de funções', tipo: 'tarefa', materiaId: 'mat', prazo: prazo(-1), concluida: false, anotacoes: [
+      { id: 'a1', data: prazo(-2), pagina: 'pág. 18 do PDF', texto: 'Fiz até a questão 8.', criadaEm: 1 },
+      { id: 'a2', data: prazo(-1), pagina: 'pág. 23 do PDF (questão 14)', texto: 'Errei a 12 e a 13: rever gráfico da função crescente/decrescente.', criadaEm: 2 },
+    ] },
+    { titulo: 'Revisar vocabulário (unidade 4)', tipo: 'tarefa', materiaId: 'ing', prazo: prazo(0), concluida: false },
+    { titulo: 'Redação: tema sobre tecnologia', tipo: 'entrega', materiaId: 'red', prazo: prazo(1), concluida: false },
+    { titulo: 'Prova de genética', tipo: 'prova', materiaId: 'bio', prazo: prazo(3), concluida: false, anotacoes: [
+      { id: 'a3', data: prazo(0), pagina: 'Aula 4, vídeo 15:20', texto: 'Falta estudar heredogramas. Pedir resumo para a professora.', criadaEm: 3 },
+    ] },
+    { titulo: 'Simulado de matemática', tipo: 'prova', materiaId: 'mat', prazo: prazo(9), concluida: false },
+    { titulo: 'Resumo de citologia', tipo: 'tarefa', materiaId: 'bio', prazo: prazo(-2), concluida: true, concluidaEm: Date.now() - 86400000 },
+    { titulo: 'Listening practice', tipo: 'tarefa', materiaId: 'ing', prazo: prazo(-4), concluida: true, concluidaEm: Date.now() - 4 * 86400000 },
+  ].map((tarefa, indice) => ({ id: criarId() + indice, concluidaEm: null, anotacoes: [], ...tarefa }));
+
+  // Módulos em revisão, em momentos diferentes do ciclo
+  const modulos = [
+    { id: 'm-genetica', nome: 'Genética: Leis de Mendel', materiaId: 'bio', concluidoEm: prazo(-1), revisoesFeitas: [] },              // revisão de 1 dia: hoje
+    { id: 'm-dissertativo', nome: 'Estrutura do texto dissertativo', materiaId: 'red', concluidoEm: prazo(-9), revisoesFeitas: [prazo(-8)] }, // 7 dias: atrasada
+    { id: 'm-funcoes', nome: 'Funções do 1º grau', materiaId: 'mat', concluidoEm: prazo(-10), revisoesFeitas: [prazo(-9), prazo(-3)] }, // 15 dias: em 5 dias
+    { id: 'm-geometria', nome: 'Geometria plana', materiaId: 'mat', concluidoEm: prazo(-20), revisoesFeitas: [prazo(-19), prazo(-13), prazo(-5)] },
+    { id: 'm-citologia', nome: 'Citologia', materiaId: 'bio', concluidoEm: prazo(-35), revisoesFeitas: [prazo(-34), prazo(-28), prazo(-20), prazo(-5)] },
+    { id: 'm-unit3', nome: 'Unit 3: Past Simple', materiaId: 'ing', concluidoEm: prazo(-40), revisoesFeitas: [prazo(-39), prazo(-33), prazo(-25), prazo(-10)] }, // 60 dias
+  ];
+
+  // Questões resolvidas: [módulo, matéria, dias atrás, feitas, acertos]
+  const questoes = [
+    ['m-funcoes', 'mat', -9, 20, 10], ['m-funcoes', 'mat', -3, 15, 9], ['m-funcoes', 'mat', 0, 20, 13],
+    ['m-geometria', 'mat', -18, 25, 11], ['m-geometria', 'mat', -5, 12, 7],
+    ['', 'mat', -2, 10, 5],
+    ['m-genetica', 'bio', -1, 15, 11],
+    ['m-citologia', 'bio', -30, 30, 25], ['m-citologia', 'bio', -5, 20, 18],
+    ['m-unit3', 'ing', -33, 20, 15], ['m-unit3', 'ing', -10, 10, 9],
+    ['m-dissertativo', 'red', -8, 10, 7],
+  ].map(([moduloId, materiaId, diasAtras, feitas, acertos], indice) =>
+    ({ id: criarId() + 'q' + indice, moduloId, materiaId, data: prazo(diasAtras), feitas, acertos, criadoEm: Date.now() + indice }));
+
+  dados = { materias, sessoes, tarefas, modulos, questoes, metaSemanalTotalHoras: 15, exemplo: true };
+  cronometro.materiaId = 'mat';
+  salvarDados();
+  salvarCronometro();
+  atualizarTudo();
+  mostrarTela('visao-geral');
+  mostrarAviso('Dados de exemplo carregados');
+}
+
+
+/* =========================================================
+   9. EVENTOS E INICIALIZAÇÃO
+   ========================================================= */
+
+buscarTodos('.aba').forEach(aba => aba.addEventListener('click', () => mostrarTela(aba.dataset.tela)));
+
+buscar('#botao-exemplo').addEventListener('click', carregarDadosDeExemplo);
+buscar('#botao-tema').addEventListener('click', alternarTema);
+buscar('#botao-ajustes').addEventListener('click', abrirAjustes);
+buscar('#botao-exportar').addEventListener('click', exportarBackup);
+buscar('#botao-importar').addEventListener('click', () => buscar('#arquivo-backup').click());
+buscar('#arquivo-backup').addEventListener('change', importarBackup);
+aplicarTema(document.documentElement.dataset.tema || 'claro');
+buscar('#botao-comecar-do-zero').addEventListener('click', comecarDoZero);
+buscar('#botao-zerar-exemplo').addEventListener('click', comecarDoZero);
+buscar('#botao-nova-materia').addEventListener('click', () => abrirJanelaMateria());
+buscar('#botao-nova-tarefa').addEventListener('click', () => abrirJanelaTarefa());
+buscar('#botao-excluir-materia').addEventListener('click', excluirMateria);
+buscar('#botao-excluir-tarefa').addEventListener('click', excluirTarefa);
+
+buscar('#formulario-materia').addEventListener('submit', salvarMateria);
+buscar('#formulario-tarefa').addEventListener('submit', salvarTarefa);
+buscar('#formulario-anotacao').addEventListener('submit', salvarAnotacao);
+buscar('#campo-meta-total').addEventListener('change', salvarMetaTotal);
+buscar('#campo-meta-total').addEventListener('keydown', evento => { if (evento.key === 'Enter') evento.target.blur(); });
+buscar('#botao-mes-anterior').addEventListener('click', () => mudarMesDoGrafico(-1));
+buscar('#botao-mes-seguinte').addEventListener('click', () => mudarMesDoGrafico(1));
+let temporizadorRedimensionar;
+window.addEventListener('resize', () => { clearTimeout(temporizadorRedimensionar); temporizadorRedimensionar = setTimeout(desenharGraficoDoMes, 200); });
+buscar('#formulario-manual').addEventListener('submit', salvarSessaoManual);
+buscar('#formulario-modulo').addEventListener('submit', salvarModulo);
+buscar('#formulario-modulo').concluidoEm.addEventListener('input', mostrarPreviaRevisoes);
+buscar('#botao-novo-modulo').addEventListener('click', () => abrirJanelaModulo());
+buscar('#botao-excluir-modulo').addEventListener('click', excluirModulo);
+buscar('#formulario-questoes').addEventListener('submit', salvarQuestoes);
+buscar('#formulario-questoes').addEventListener('input', mostrarPreviaQuestoes);
+buscar('#campo-materia-questoes').addEventListener('change', () => { moduloPreSelecionado = ''; preencherModulosDaMateria(); });
+buscarTodos('.filtro-periodo').forEach(botao => botao.addEventListener('click', () => {
+  periodoDesempenho = botao.dataset.periodo;
+  buscarTodos('.filtro-periodo').forEach(outro => outro.classList.toggle('ativo', outro === botao));
+  desenharDesempenho();
+}));
+buscarTodos('.subaba').forEach(botao => botao.addEventListener('click', () => mostrarSubtelaTarefas(botao.dataset.subtela)));
+
+// Cronômetro
+buscar('#botao-iniciar').addEventListener('click', iniciarOuPausar);
+buscar('#botao-finalizar').addEventListener('click', finalizarAgora);
+buscar('#botao-zerar').addEventListener('click', zerarCronometro);
+buscar('#campo-materia-foco').addEventListener('change', evento => {
+  cronometro.materiaId = evento.target.value;
+  salvarCronometro();
+  atualizarCronometroNaTela();
+});
+buscar('#modos-foco').addEventListener('click', evento => {
+  const botao = evento.target.closest('[data-modo]');
+  if (!botao || cronometro.fase !== 'parado') return;
+  cronometro.modoId = botao.dataset.modo;
+  salvarCronometro();
+  desenharFoco();
+});
+
+// Filtros de tarefas
+buscarTodos('.filtro').forEach(botao => botao.addEventListener('click', () => {
+  filtroTarefas = botao.dataset.filtro;
+  buscarTodos('.filtro').forEach(outro => outro.classList.toggle('ativo', outro === botao));
+  desenharTarefas();
+}));
+
+// Seletores de emoji e cor
+buscar('#seletor-emoji').addEventListener('click', evento => {
+  const botao = evento.target.closest('[data-emoji]');
+  if (!botao) return;
+  emojiEscolhido = botao.dataset.emoji;
+  desenharSeletoresMateria();
+});
+buscar('#seletor-cor').addEventListener('click', evento => {
+  const botao = evento.target.closest('[data-cor]');
+  if (!botao) return;
+  corEscolhida = botao.dataset.cor;
+  desenharSeletoresMateria();
+});
+
+// Um único "ouvinte" para os botões criados dinamicamente
+document.addEventListener('click', evento => {
+  const alvo = evento.target;
+
+  if (alvo.closest('[data-acao="carregar-exemplo"]')) return carregarDadosDeExemplo();
+
+  const irPara = alvo.closest('[data-ir-para]');
+  if (irPara) return mostrarTela(irPara.dataset.irPara);
+
+  const editarMateria = alvo.closest('[data-editar-materia]');
+  if (editarMateria) return abrirJanelaMateria(dados.materias.find(m => m.id === editarMateria.dataset.editarMateria));
+
+  const editarTarefa = alvo.closest('[data-editar-tarefa]');
+  if (editarTarefa) return abrirJanelaTarefa(dados.tarefas.find(t => t.id === editarTarefa.dataset.editarTarefa));
+
+  const opcaoTema = alvo.closest('[data-escolher-tema]');
+  if (opcaoTema) return escolherTema(opcaoTema.dataset.escolherTema);
+
+  if (alvo.closest('[data-acao="instalar"]')) return instalarApp();
+
+  const ajustar = alvo.closest('[data-ajustar-horas]');
+  if (ajustar) return ajustarHorasDaMateria(ajustar.dataset.ajustarHoras, Number(ajustar.dataset.passo));
+
+  if (alvo.closest('[data-acao="dividir-horas"]')) return dividirHorasQueFaltam();
+
+  const anotar = alvo.closest('[data-anotar-tarefa]');
+  if (anotar) return abrirJanelaAnotacao(anotar.dataset.anotarTarefa);
+
+  const removerAnotacaoBotao = alvo.closest('[data-remover-anotacao]');
+  if (removerAnotacaoBotao) return removerAnotacao(removerAnotacaoBotao.dataset.removerAnotacao);
+
+  const marcar = alvo.closest('[data-marcar-tarefa]');
+  if (marcar) return marcarTarefa(marcar.dataset.marcarTarefa);
+
+  const revisar = alvo.closest('[data-revisar-modulo]');
+  if (revisar) return marcarRevisaoFeita(revisar.dataset.revisarModulo);
+
+  const desfazer = alvo.closest('[data-desfazer-revisao]');
+  if (desfazer) return desfazerUltimaRevisao(desfazer.dataset.desfazerRevisao);
+
+  if (alvo.closest('[data-acao="registrar-questoes"]')) return abrirJanelaQuestoes();
+
+  const questoesDoModulo = alvo.closest('[data-registrar-questoes-modulo]');
+  if (questoesDoModulo) return abrirJanelaQuestoes(questoesDoModulo.dataset.registrarQuestoesModulo);
+
+  const removerRegistro = alvo.closest('[data-remover-questoes]');
+  if (removerRegistro) return removerQuestoes(removerRegistro.dataset.removerQuestoes);
+
+  const editarModulo = alvo.closest('[data-editar-modulo]');
+  if (editarModulo) return abrirJanelaModulo(dados.modulos.find(m => m.id === editarModulo.dataset.editarModulo));
+
+  if (alvo.closest('[data-ir-para-revisoes]')) {
+    mostrarTela('tarefas');
+    return mostrarSubtelaTarefas('revisoes');
+  }
+
+  const remover = alvo.closest('[data-remover-sessao]');
+  if (remover) return removerSessao(remover.dataset.removerSessao);
+
+  if (alvo.closest('[data-fechar]')) return alvo.closest('dialog').close();
+});
+
+// Fecha a janela ao tocar fora dela
+buscarTodos('dialog').forEach(janela => janela.addEventListener('click', evento => {
+  if (evento.target === janela) janela.close();
+}));
+
+// Se os dados mudarem em outra aba aberta, atualiza esta também
+window.addEventListener('storage', evento => {
+  if (evento.key === CHAVE_DADOS) dados = carregarDados();
+  if (evento.key === CHAVE_CRONOMETRO) cronometro = carregarCronometro();
+  if (evento.key === CHAVE_DADOS || evento.key === CHAVE_CRONOMETRO) atualizarTudo();
+});
+
+// Começa o app!
+atualizarTudo();
+verificarCronometro();                    // caso a fase tenha acabado com a página fechada
+setInterval(verificarCronometro, 250);    // confere o cronômetro 4 vezes por segundo
