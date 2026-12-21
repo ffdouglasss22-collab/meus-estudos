@@ -714,3 +714,32 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .6; }
 .legenda-calendario i { width: 12px; height: 12px; border-radius: 4px; display: inline-block; }
 .legenda-calendario .nivel-0 { background: var(--cor-cartao-2); border: 1px solid var(--cor-borda); }
 @media (max-width: 380px) { .dia-calendario small { display: none; } }
+
+/* ---------- Edital: etapas e colar o edital inteiro ---------- */
+.etapas-edital { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+.etapas-edital div { background: var(--cor-cartao-2); border-radius: var(--raio-pequeno); padding: 8px 10px; display: grid; gap: 2px; }
+.etapas-edital span { font-size: .74rem; color: var(--cor-texto-suave); font-weight: 500; }
+.etapas-edital b { font-size: 1.05rem; }
+.etapas-edital small { font-size: .78rem; color: var(--cor-texto-suave); font-weight: 500; }
+.item-topico { align-items: flex-start; }
+.item-topico > .caixa-marcar { margin-top: 4px; }
+.item-topico > .botao-remover { margin-top: 2px; }
+.etapas-topico { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.etapa-topico { border: 1px solid var(--cor-borda); background: var(--cor-cartao); color: var(--cor-texto-suave); border-radius: 999px;
+  padding: 4px 11px; font-size: .76rem; font-weight: 600; transition: all .15s; }
+.etapa-topico.marcada { background: var(--sucesso-clara); border-color: transparent; color: var(--sucesso); }
+.item-topico.feito .etapa-topico.marcada { opacity: .8; }
+.area-edital { min-height: 150px; }
+.previa-colar-edital { margin: 16px 0 12px; display: grid; gap: 8px; }
+.previa-colar-edital:empty { display: none; }
+.previa-colar-edital .grupo-titulo { margin: 0 0 2px; }
+.previa-materia { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--cor-borda); border-radius: var(--raio-pequeno); padding: 10px 12px; cursor: pointer; }
+.previa-materia input { margin-top: 9px; width: 18px; height: 18px; accent-color: var(--primaria); flex-shrink: 0; }
+.previa-materia.desligada { opacity: .5; }
+.previa-materia .emoji-materia { background: var(--cor-cartao-2); }
+.previa-materia-texto { display: grid; gap: 2px; min-width: 0; }
+.previa-materia-texto strong { font-size: .95rem; }
+.previa-materia-texto small { font-size: .78rem; color: var(--cor-texto-suave); }
+.previa-materia-texto small b { color: var(--alerta); font-weight: 600; }
+.previa-materia-texto em { font-style: normal; font-size: .8rem; color: var(--cor-texto-suave); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.linha-edital-topo span { white-space: nowrap; }

@@ -30,7 +30,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -648,10 +648,30 @@
       <label class="campo">
         <span>Adicionar assuntos (um por linha)</span>
         <textarea name="novos" class="entrada-texto area-texto" rows="3" maxlength="4000"
-          placeholder="Cole aqui os assuntos do edital. Ex.:&#10;Concordância verbal&#10;Crase&#10;Regência"></textarea>
+          placeholder="Cole aqui os assuntos do edital. Ex.:&#10;1. Concordância verbal. 2. Crase. 3. Regência."></textarea>
       </label>
       <button type="submit" class="botao botao-principal largura-total">Adicionar ao edital</button>
       <div id="lista-topicos" class="lista-topicos"></div>
+    </form>
+  </dialog>
+
+  <!-- ===================== JANELA: COLAR O EDITAL INTEIRO ===================== -->
+  <dialog id="janela-colar-edital" class="janela">
+    <form id="formulario-colar-edital" method="dialog">
+      <div class="janela-cabecalho">
+        <h2><svg class="icone" aria-hidden="true"><use href="#i-tarefas"/></svg> Colar o edital inteiro</h2>
+        <button type="button" class="botao-fechar" data-fechar aria-label="Fechar">✕</button>
+      </div>
+      <p class="dica">Copie o conteúdo programático do PDF do edital e cole aqui. O app separa as matérias e os assuntos sozinho.
+        O nome de cada matéria deve estar em <b>MAIÚSCULAS</b> ou terminar com <b>dois-pontos</b>.</p>
+      <label class="campo">
+        <span>Conteúdo do edital</span>
+        <textarea name="texto" class="entrada-texto area-texto area-edital" rows="8" maxlength="60000"
+          placeholder="Ex.:&#10;LÍNGUA PORTUGUESA: 1 Compreensão de textos. 2 Ortografia. 3 Crase.&#10;DIREITO CONSTITUCIONAL: 1 Princípios fundamentais. 2 Direitos e garantias."></textarea>
+      </label>
+      <button type="button" class="botao botao-suave largura-total" data-acao="ler-edital">Separar matérias e assuntos</button>
+      <div id="previa-colar-edital" class="previa-colar-edital"></div>
+      <button type="button" id="botao-importar-edital" class="botao botao-principal largura-total" data-acao="importar-edital" hidden>Importar</button>
     </form>
   </dialog>
 
@@ -761,6 +781,6 @@
     <button type="button" class="botao-fechar-barra" data-acao="fechar-barra-atualizacao" aria-label="Agora não">✕</button>
   </div>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

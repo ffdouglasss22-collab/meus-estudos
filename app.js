@@ -31,6 +31,13 @@ const MODOS_POMODORO = [
 
 const EMOJIS_MATERIA = ['📐', '🧮', '🧬', '🧪', '⚛️', '🌍', '📜', '🗣️', '✍️', '📚', '💻', '🎨', '🎵', '🏛️', '🧠', '📊'];
 // Cores sóbrias que funcionam no tema claro e no escuro
+// Edital: cada assunto tem três etapas. Ele só fica "completo" quando as três estão marcadas.
+const ETAPAS_DO_ASSUNTO = [
+  { id: 'teoria', nome: 'Teoria' },
+  { id: 'revisao', nome: 'Revisão' },
+  { id: 'questoes', nome: 'Questões' },
+];
+
 const CORES_MATERIA = ['#5b7db1', '#4f9a86', '#c28a4e', '#9a6fb0', '#c46a6a', '#b59a3c', '#4f97b5', '#7d8796'];
 // Cores antigas (versão pastel) → cores novas, para quem já tinha matérias salvas
 const CORES_ANTIGAS = ['#b9a7f0', '#8fdcbf', '#f8b98f', '#f4a5c0', '#93c9f0', '#f3d27a', '#c7a6e6', '#9ad7e0'];
@@ -61,7 +68,7 @@ const INTERVALO_REVISAO_CONTINUA = 30;
 
 function criarDadosVazios() {
   return {
-    materias: [], // { id, nome, emoji, cor, metaSemanalHoras, topicos: [{ id, nome, feito, feitoEm }] }
+    materias: [], // { id, nome, emoji, cor, metaSemanalHoras, topicos: [{ id, nome, etapas: { teoria, revisao, questoes }, feito, feitoEm }] }
     sessoes: [],  // { id, materiaId, minutos, data: 'AAAA-MM-DD', criadaEm, origem: 'cronometro' | 'manual', tipo, paginas }
     tarefas: [],  // { id, titulo, tipo, materiaId, prazo: 'AAAA-MM-DD', concluida, concluidaEm, anotacoes: [{ id, data, conteudo, pagina, texto, criadaEm }] }
     modulos: [],  // { id, nome, materiaId, concluidoEm: 'AAAA-MM-DD', revisoesFeitas: ['AAAA-MM-DD', ...] }
@@ -78,7 +85,7 @@ function normalizarDados(salvo) {
     return {
       materias: (salvo.materias || []).map(materia => {
         const posicao = CORES_ANTIGAS.indexOf(materia.cor);
-        return { ...materia, cor: posicao >= 0 ? CORES_MATERIA[posicao] : materia.cor, topicos: materia.topicos || [] };
+        return { ...materia, cor: posicao >= 0 ? CORES_MATERIA[posicao] : materia.cor, topicos: (materia.topicos || []).map(normalizarTopico) };
       }),
       sessoes: salvo.sessoes || [],
       tarefas: (salvo.tarefas || []).map(tarefa => ({ ...tarefa, anotacoes: tarefa.anotacoes || [] })),
@@ -776,7 +783,7 @@ async function instalarApp() {
    Quando sai uma versão nova, o service worker baixa ela em segundo plano e
    o app mostra "Nova versão disponível — Atualizar". Ao tocar, troca na hora.
    IMPORTANTE: ao lançar uma versão, aumente este número, a VERSAO do sw.js e o ?v= no index.html. */
-const VERSAO_DO_APP = 6;
+const VERSAO_DO_APP = 7;
 let registroDoServiceWorker = null;
 let atualizacaoPronta = false;
 let pediuParaAtualizar = false;
@@ -2152,7 +2159,7 @@ function desenharCartaoProva() {
     ${edital.total ? `
       <div class="edital-na-prova">
         <div class="barra"><i style="width:${edital.porcentagem}%"></i></div>
-        <div class="numeros-barra"><span>Edital estudado</span><span><b>${edital.porcentagem}%</b> (${edital.feitos}/${edital.total})</span></div>
+        <div class="numeros-barra"><span>Edital estudado</span><span><b>${edital.porcentagem}%</b> (${edital.feitos}/${edital.total} completos)</span></div>
       </div>` : ''}`;
 }
 
@@ -2445,16 +2452,54 @@ async function apagarCiclo() {
 /* ---------- Edital verticalizado ---------- */
 let materiaDoEdital = null;
 
+// Deixa "feito" e "feitoEm" de acordo com as etapas marcadas
+function atualizarSituacaoDoTopico(topico) {
+  const datas = ETAPAS_DO_ASSUNTO.map(etapa => topico.etapas[etapa.id]);
+  topico.feito = datas.every(Boolean);
+  topico.feitoEm = topico.feito ? datas.slice().sort().pop() : null;
+  return topico;
+}
+
+// Assuntos antigos (só "estudado" ou não) ganham as três etapas.
+// Quem já estava marcado como estudado continua completo.
+function normalizarTopico(topico) {
+  const etapas = {};
+  ETAPAS_DO_ASSUNTO.forEach(etapa => {
+    etapas[etapa.id] = topico.etapas ? topico.etapas[etapa.id] || null : (topico.feito ? topico.feitoEm || hojeTexto() : null);
+  });
+  return atualizarSituacaoDoTopico({ ...topico, etapas });
+}
+
+function criarTopico(nome, indice = 0) {
+  return atualizarSituacaoDoTopico({ id: criarId() + indice, nome: nome.slice(0, 200), etapas: { teoria: null, revisao: null, questoes: null } });
+}
+
+// Progresso: a porcentagem conta as etapas (cada assunto vale 3 etapas)
 function progressoDoEdital(materias = dados.materias) {
   const topicos = materias.flatMap(materia => materia.topicos || []);
-  const feitos = topicos.filter(topico => topico.feito).length;
-  return { total: topicos.length, feitos, porcentagem: topicos.length ? Math.round((feitos / topicos.length) * 100) : 0 };
+  const porEtapa = {};
+  ETAPAS_DO_ASSUNTO.forEach(etapa => { porEtapa[etapa.id] = topicos.filter(t => t.etapas && t.etapas[etapa.id]).length; });
+  const etapasFeitas = Object.values(porEtapa).reduce((soma, n) => soma + n, 0);
+  const totalDeEtapas = topicos.length * ETAPAS_DO_ASSUNTO.length;
+  return {
+    total: topicos.length,
+    feitos: topicos.filter(topico => topico.feito).length,
+    porEtapa,
+    porcentagem: totalDeEtapas ? Math.round((etapasFeitas / totalDeEtapas) * 100) : 0,
+  };
+}
+
+function blocoEtapasDoEdital(progresso) {
+  return `<div class="etapas-edital">${ETAPAS_DO_ASSUNTO.map(etapa => `
+    <div><span>${etapa.nome}</span><b>${progresso.porEtapa[etapa.id]}<small>/${progresso.total}</small></b></div>`).join('')}</div>`;
 }
 
 function desenharEdital() {
   const caixa = buscar('#cartao-edital');
+  const botaoColar = '<button type="button" class="botao botao-suave largura-total" data-acao="colar-edital">' + icone('tarefas') + ' Colar o edital inteiro</button>';
   if (dados.materias.length === 0) {
-    caixa.innerHTML = `<div class="cartao">${blocoVazio('tarefas', 'Nada por aqui ainda', 'Cadastre suas matérias e depois coloque os assuntos do edital de cada uma.')}</div>`;
+    caixa.innerHTML = `<div class="cartao">${blocoVazio('tarefas', 'Nada por aqui ainda', 'Cole o edital inteiro e o app cria as matérias e os assuntos para você.')}
+      ${botaoColar.replace('botao-suave', 'botao-principal')}</div>`;
     return;
   }
   const geral = progressoDoEdital();
@@ -2475,8 +2520,10 @@ function desenharEdital() {
       <div class="cartao-cabecalho"><h2>${icone('tarefas')} Edital verticalizado</h2></div>
       ${geral.total ? `
         <div class="barra grossa ${geral.porcentagem === 100 ? 'completa' : ''}"><i style="width:${geral.porcentagem}%"></i></div>
-        <div class="numeros-barra"><span><b>${geral.feitos}</b> de ${geral.total} assuntos estudados</span><span><b>${geral.porcentagem}%</b></span></div>`
-        : '<p class="dica">Toque em uma matéria e cole os assuntos do edital, um por linha. Depois é só ir marcando o que já estudou.</p>'}
+        <div class="numeros-barra"><span><b>${geral.feitos}</b> de ${geral.total} assuntos completos</span><span><b>${geral.porcentagem}%</b></span></div>
+        ${blocoEtapasDoEdital(geral)}`
+        : '<p class="dica">Cole o edital inteiro aqui embaixo, ou toque em uma matéria e cole só os assuntos dela. Depois, marque a teoria, a revisão e as questões de cada assunto.</p>'}
+      ${botaoColar}
     </div>
     <div class="cartao lista-edital">${linhas}</div>`;
 }
@@ -2495,25 +2542,84 @@ function desenharTopicosDoEdital() {
   const progresso = progressoDoEdital([materiaDoEdital]);
   buscar('#progresso-edital-materia').innerHTML = topicos.length ? `
     <div class="barra"><i style="width:${progresso.porcentagem}%"></i></div>
-    <div class="numeros-barra" style="margin-bottom:14px"><span><b>${progresso.feitos}</b> de ${progresso.total} estudados</span><span><b>${progresso.porcentagem}%</b></span></div>` : '';
+    <div class="numeros-barra"><span><b>${progresso.feitos}</b> de ${progresso.total} completos</span><span><b>${progresso.porcentagem}%</b></span></div>
+    ${blocoEtapasDoEdital(progresso)}` : '';
   buscar('#lista-topicos').innerHTML = topicos.length ? `<p class="grupo-titulo">Assuntos (${topicos.length})</p>` + topicos.map(topico => `
     <div class="item-topico ${topico.feito ? 'feito' : ''}">
       <button type="button" class="caixa-marcar ${topico.feito ? 'marcada' : ''}" data-marcar-topico="${topico.id}"
-        aria-label="${topico.feito ? 'Desmarcar' : 'Marcar como estudado'}">${topico.feito ? '✓' : ''}</button>
-      <button type="button" class="item-topico-texto" data-marcar-topico="${topico.id}">
+        aria-label="${topico.feito ? 'Desmarcar todas as etapas' : 'Marcar todas as etapas'}">${topico.feito ? '✓' : ''}</button>
+      <div class="item-topico-texto">
         <span>${protegerTexto(topico.nome)}</span>
-        ${topico.feito && topico.feitoEm ? `<small>estudado ${quandoFoi(topico.feitoEm).toLowerCase()}</small>` : ''}
-      </button>
+        ${topico.feito && topico.feitoEm ? `<small>completo ${quandoFoi(topico.feitoEm).toLowerCase()}</small>` : ''}
+        <div class="etapas-topico">${ETAPAS_DO_ASSUNTO.map(etapa => {
+          const data = topico.etapas[etapa.id];
+          return `<button type="button" class="etapa-topico ${data ? 'marcada' : ''}" data-etapa-topico="${topico.id}" data-etapa="${etapa.id}"
+            title="${data ? `${etapa.nome}: feita ${quandoFoi(data).toLowerCase()}` : `Marcar ${etapa.nome.toLowerCase()}`}">${data ? '✓ ' : ''}${etapa.nome}</button>`;
+        }).join('')}</div>
+      </div>
       <button type="button" class="botao-remover" data-remover-topico="${topico.id}" aria-label="Apagar assunto">✕</button>
     </div>`).join('') : '';
+}
+
+// Tira acentos e deixa em minúsculas, para comparar nomes
+function nomeParaComparar(texto) {
+  return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// Limpa o nome de um assunto: tira número, marcador e ponto final
+function limparAssunto(texto) {
+  return texto.replace(/\s+/g, ' ').replace(/^[\s\-–•*·▪●○◦>\d.)]+(?=\S)/, '').replace(/[\s.;,:]+$/, '').trim();
+}
+
+// Separa um texto em assuntos.
+// Entende "1 Assunto. 2 Outro. 2.1 Detalhe." (mesmo na mesma linha ou quebrado em várias linhas),
+// listas com marcadores e listas simples, um assunto por linha.
+function separarAssuntos(texto) {
+  const original = texto.replace(/\r/g, '').trim();
+  if (!original) return [];
+  // Procura números de item. Só aceita a sequência certa (1, 2, 2.1, 3...),
+  // para não confundir com "art. 37" ou "Lei 8.112".
+  const marcador = /(^|\n|[.;:]\s+)(\d{1,2}(?:\.\d{1,2}){0,3})[.)\-–]?\s+(?=[A-Za-zÀ-ÿ"“(])/g;
+  const cortes = [];
+  let ultimoPrincipal = 0;
+  let achou;
+  while ((achou = marcador.exec(original))) {
+    const partes = achou[2].split('.').map(Number);
+    const principal = partes[0];
+    const aceita = cortes.length === 0
+      ? principal <= 2
+      : principal === ultimoPrincipal + 1 || (principal === ultimoPrincipal && partes.length > 1);
+    if (aceita) {
+      cortes.push(achou.index + achou[1].length);
+      ultimoPrincipal = principal;
+    }
+    if (achou[0].length === 0) marcador.lastIndex++;
+  }
+  let pedacos;
+  if (cortes.length >= 2 || (cortes.length === 1 && cortes[0] === 0)) {
+    pedacos = cortes.map((inicio, indice) => original.slice(inicio, cortes[indice + 1] ?? original.length));
+    const antes = original.slice(0, cortes[0]);
+    if (limparAssunto(antes).length > 2) pedacos.unshift(antes);
+  } else {
+    const linhas = original.split('\n').map(linha => linha.trim()).filter(Boolean);
+    pedacos = linhas.length === 1 && linhas[0].includes(';') ? linhas[0].split(';') : linhas;
+  }
+  const vistos = new Set();
+  return pedacos.map(limparAssunto).filter(nome => {
+    const chave = nomeParaComparar(nome);
+    if (nome.length < 2 || !chave || vistos.has(chave)) return false;
+    vistos.add(chave);
+    return true;
+  });
 }
 
 function adicionarTopicos(evento) {
   evento.preventDefault();
   const campo = evento.target.novos;
-  const nomes = campo.value.split('\n').map(linha => linha.replace(/^[\s\-•*\d.)]+/, '').trim()).filter(Boolean);
-  if (!nomes.length) return mostrarAviso('Escreva pelo menos um assunto');
-  nomes.forEach((nome, indice) => materiaDoEdital.topicos.push({ id: criarId() + indice, nome: nome.slice(0, 150), feito: false, feitoEm: null }));
+  const jaExistem = new Set(materiaDoEdital.topicos.map(t => nomeParaComparar(t.nome)));
+  const nomes = separarAssuntos(campo.value).filter(nome => !jaExistem.has(nomeParaComparar(nome)));
+  if (!nomes.length) return mostrarAviso(campo.value.trim() ? 'Esses assuntos já estão na lista' : 'Escreva pelo menos um assunto');
+  nomes.forEach((nome, indice) => materiaDoEdital.topicos.push(criarTopico(nome, indice)));
   campo.value = '';
   salvarDados();
   atualizarTudo();
@@ -2521,14 +2627,29 @@ function adicionarTopicos(evento) {
   mostrarAviso(nomes.length === 1 ? 'Assunto adicionado' : `${nomes.length} assuntos adicionados`);
 }
 
+// Toque no círculo: marca as três etapas de uma vez (ou desmarca todas)
 function marcarTopico(id) {
   const topico = materiaDoEdital && materiaDoEdital.topicos.find(t => t.id === id);
   if (!topico) return;
-  topico.feito = !topico.feito;
-  topico.feitoEm = topico.feito ? hojeTexto() : null;
+  const marcar = !topico.feito;
+  ETAPAS_DO_ASSUNTO.forEach(etapa => {
+    topico.etapas[etapa.id] = marcar ? topico.etapas[etapa.id] || hojeTexto() : null;
+  });
+  atualizarSituacaoDoTopico(topico);
   salvarDados();
   atualizarTudo();
   desenharTopicosDoEdital();
+}
+
+function marcarEtapaDoTopico(id, etapaId) {
+  const topico = materiaDoEdital && materiaDoEdital.topicos.find(t => t.id === id);
+  if (!topico || !ETAPAS_DO_ASSUNTO.some(etapa => etapa.id === etapaId)) return;
+  topico.etapas[etapaId] = topico.etapas[etapaId] ? null : hojeTexto();
+  atualizarSituacaoDoTopico(topico);
+  salvarDados();
+  atualizarTudo();
+  desenharTopicosDoEdital();
+  if (topico.feito) mostrarAviso('Assunto completo ✓');
 }
 
 async function removerTopico(id) {
@@ -2537,6 +2658,159 @@ async function removerTopico(id) {
   salvarDados();
   atualizarTudo();
   desenharTopicosDoEdital();
+}
+
+/* ---------- Colar o edital inteiro ---------- */
+let editalLido = []; // [{ nome, assuntos: [...], usar: true }]
+
+const PALAVRAS_PEQUENAS = ['a', 'o', 'e', 'à', 'ao', 'as', 'os', 'da', 'de', 'do', 'das', 'dos', 'em', 'na', 'no', 'nas', 'nos', 'para', 'com', 'por'];
+
+// "LÍNGUA PORTUGUESA" vira "Língua Portuguesa"
+function nomeDeMateriaBonito(texto) {
+  const limpo = texto.replace(/\s+/g, ' ').replace(/[\s:.\-–]+$/, '').trim();
+  const letras = limpo.match(/\p{L}/gu) || [];
+  const maiusculas = letras.filter(letra => letra === letra.toUpperCase() && letra !== letra.toLowerCase()).length;
+  if (letras.length && maiusculas / letras.length < 0.8) return limpo.slice(0, 60);
+  return limpo.toLowerCase().split(' ').map((palavra, indice) =>
+    indice > 0 && PALAVRAS_PEQUENAS.includes(palavra) ? palavra
+      : /^(i{1,3}|iv|v|vi{1,3}|ix|x)$/.test(palavra) ? palavra.toUpperCase()
+      : palavra.charAt(0).toUpperCase() + palavra.slice(1)).join(' ').slice(0, 60);
+}
+
+// A linha é o nome de uma matéria? (em MAIÚSCULAS ou terminando com dois-pontos)
+function ehNomeDeMateria(linha) {
+  if (linha.length < 3 || linha.length > 90 || /^[\d\-–•*·▪●○◦>]/.test(linha)) return false;
+  if (/:$/.test(linha) && linha.length <= 80) return true;
+  const letras = linha.match(/\p{L}/gu) || [];
+  if (letras.length < 3) return false;
+  const maiusculas = letras.filter(letra => letra === letra.toUpperCase() && letra !== letra.toLowerCase()).length;
+  return maiusculas / letras.length >= 0.8;
+}
+
+// Lê o edital inteiro e separa por matéria
+function lerEditalCompleto(texto) {
+  const blocos = [];
+  let atual = null;
+  const novaMateria = nome => { atual = { nome: nomeDeMateriaBonito(nome), linhas: [] }; blocos.push(atual); };
+  texto.replace(/\r/g, '').split('\n').map(linha => linha.trim()).filter(Boolean).forEach(linha => {
+    // "LÍNGUA PORTUGUESA: 1 Compreensão de textos. 2 ..."
+    const comDoisPontos = linha.match(/^([^:\d][^:]{1,80}?):\s*(.+)$/);
+    if (comDoisPontos && (ehNomeDeMateria(comDoisPontos[1]) || /^\d/.test(comDoisPontos[2]))) {
+      novaMateria(comDoisPontos[1]);
+      atual.linhas.push(comDoisPontos[2]);
+      return;
+    }
+    // "LÍNGUA PORTUGUESA 1 Compreensão de textos..."
+    const semDoisPontos = linha.match(/^([A-ZÀ-Ý][A-ZÀ-Ý\s,ºª\-–]{3,80}?)\s+(1[.)\-–]?\s.+)$/);
+    if (semDoisPontos && ehNomeDeMateria(semDoisPontos[1])) {
+      novaMateria(semDoisPontos[1]);
+      atual.linhas.push(semDoisPontos[2]);
+      return;
+    }
+    if (ehNomeDeMateria(linha)) return novaMateria(linha);
+    if (atual) atual.linhas.push(linha);
+  });
+  // Títulos sem assuntos logo abaixo (ex.: "CONHECIMENTOS BÁSICOS") são ignorados.
+  // Matérias com o mesmo nome são juntadas.
+  const materias = [];
+  blocos.forEach(bloco => {
+    const assuntos = separarAssuntos(bloco.linhas.join('\n'));
+    if (!assuntos.length || !nomeParaComparar(bloco.nome)) return;
+    const igual = materias.find(m => nomeParaComparar(m.nome) === nomeParaComparar(bloco.nome));
+    if (igual) {
+      const vistos = new Set(igual.assuntos.map(nomeParaComparar));
+      igual.assuntos.push(...assuntos.filter(a => !vistos.has(nomeParaComparar(a))));
+    } else {
+      materias.push({ nome: bloco.nome, assuntos, usar: true });
+    }
+  });
+  return materias;
+}
+
+// Escolhe um ícone pelo nome da matéria
+function emojiParaMateria(nome) {
+  const n = nomeParaComparar(nome);
+  const regras = [
+    [/redacao|discursiva/, '✍️'], [/portugu|lingua|literatura|gramatic|ingles|espanhol|idioma/, '🗣️'],
+    [/raciocinio|logic/, '🧠'], [/matematic|financeira|estatistic|contabil|economia/, '🧮'],
+    [/direito|legislacao|lei |etica|constitucion|administrativ|penal|civil|tributari/, '🏛️'],
+    [/informatica|computa|tecnologia|dados|programa/, '💻'], [/biolog|saude|enfermagem|anatomia/, '🧬'],
+    [/quimic/, '🧪'], [/fisica/, '⚛️'], [/geograf|meio ambiente|atualidade/, '🌍'], [/histori/, '📜'],
+    [/arte/, '🎨'], [/music/, '🎵'], [/filosof|sociolog/, '🧠'], [/admin|gestao|arquivo/, '📊'],
+  ];
+  const achado = regras.find(([regra]) => regra.test(n + ' '));
+  return achado ? achado[1] : '📚';
+}
+
+function abrirJanelaColarEdital() {
+  editalLido = [];
+  buscar('#formulario-colar-edital').reset();
+  desenharPreviaDoEdital();
+  buscar('#janela-colar-edital').showModal();
+}
+
+function lerEditalColado() {
+  editalLido = lerEditalCompleto(buscar('#formulario-colar-edital').texto.value);
+  desenharPreviaDoEdital(true);
+}
+
+function desenharPreviaDoEdital(depoisDeLer = false) {
+  const area = buscar('#previa-colar-edital');
+  const botao = buscar('#botao-importar-edital');
+  if (!editalLido.length) {
+    area.innerHTML = depoisDeLer ? `<p class="mensagem-erro">Não encontrei as matérias. Deixe o nome de cada matéria numa linha só,
+      em MAIÚSCULAS ou terminando com dois-pontos, antes dos assuntos dela.</p>` : '';
+    botao.hidden = true;
+    return;
+  }
+  const existentes = dados.materias.map(m => nomeParaComparar(m.nome));
+  const escolhidas = editalLido.filter(m => m.usar);
+  const totalDeAssuntos = escolhidas.reduce((soma, m) => soma + m.assuntos.length, 0);
+  area.innerHTML = `<p class="grupo-titulo">Encontrei ${editalLido.length} ${editalLido.length === 1 ? 'matéria' : 'matérias'}</p>` +
+    editalLido.map((materia, indice) => `
+      <label class="previa-materia ${materia.usar ? '' : 'desligada'}">
+        <input type="checkbox" data-usar-materia="${indice}" ${materia.usar ? 'checked' : ''}>
+        <span class="emoji-materia pequeno">${emojiParaMateria(materia.nome)}</span>
+        <span class="previa-materia-texto">
+          <strong>${protegerTexto(materia.nome)}</strong>
+          <small>${materia.assuntos.length} ${materia.assuntos.length === 1 ? 'assunto' : 'assuntos'}
+            ${existentes.includes(nomeParaComparar(materia.nome)) ? ' · <b>já existe: os assuntos novos serão somados</b>' : ' · matéria nova'}</small>
+          <em>${materia.assuntos.slice(0, 3).map(protegerTexto).join(' · ')}${materia.assuntos.length > 3 ? ' …' : ''}</em>
+        </span>
+      </label>`).join('');
+  botao.hidden = false;
+  botao.disabled = !escolhidas.length;
+  botao.textContent = escolhidas.length
+    ? `Importar ${escolhidas.length} ${escolhidas.length === 1 ? 'matéria' : 'matérias'} e ${totalDeAssuntos} assuntos`
+    : 'Escolha pelo menos uma matéria';
+}
+
+function importarEditalColado() {
+  const escolhidas = editalLido.filter(m => m.usar);
+  if (!escolhidas.length) return;
+  let novasMaterias = 0;
+  let novosAssuntos = 0;
+  escolhidas.forEach(materiaLida => {
+    let materia = dados.materias.find(m => nomeParaComparar(m.nome) === nomeParaComparar(materiaLida.nome));
+    if (!materia) {
+      const quantas = dados.materias.length;
+      materia = {
+        id: criarId() + novasMaterias, nome: materiaLida.nome, emoji: emojiParaMateria(materiaLida.nome),
+        cor: CORES_MATERIA[quantas % CORES_MATERIA.length], metaSemanalHoras: 2, topicos: [],
+      };
+      dados.materias.push(materia);
+      novasMaterias++;
+    }
+    const jaExistem = new Set(materia.topicos.map(t => nomeParaComparar(t.nome)));
+    materiaLida.assuntos.filter(nome => !jaExistem.has(nomeParaComparar(nome))).forEach((nome, indice) => {
+      materia.topicos.push(criarTopico(nome, indice));
+      novosAssuntos++;
+    });
+  });
+  salvarDados();
+  atualizarTudo();
+  buscar('#janela-colar-edital').close();
+  mostrarAviso(`Edital importado: ${novosAssuntos} assuntos${novasMaterias ? ` e ${novasMaterias} matérias novas` : ''} ✓`);
 }
 
 /* ---------- Simulados ---------- */
@@ -2862,10 +3136,14 @@ async function carregarDadosDeExemplo() {
   }
 
   // Assuntos do edital: os primeiros "feitos" de cada lista já vêm marcados
-  const edital = (prefixo, nomes, feitos) => nomes.map((nome, indice) => ({
-    id: `${prefixo}-t${indice}`, nome, feito: indice < feitos,
-    feitoEm: indice < feitos ? dataParaTexto(somarDias(textoParaData(hojeTexto()), -(feitos - indice) * 3)) : null,
-  }));
+  // e o assunto seguinte já tem a teoria (e às vezes a revisão) feita
+  const edital = (prefixo, nomes, feitos) => nomes.map((nome, indice) => {
+    const data = dataParaTexto(somarDias(textoParaData(hojeTexto()), -Math.max(1, feitos - indice) * 3));
+    const etapas = indice < feitos ? { teoria: data, revisao: data, questoes: data }
+      : indice === feitos ? { teoria: data, revisao: prefixo === 'mat' ? data : null, questoes: null }
+      : { teoria: null, revisao: null, questoes: null };
+    return atualizarSituacaoDoTopico({ id: `${prefixo}-t${indice}`, nome, etapas });
+  });
   const materias = [
     { id: 'mat', nome: 'Matemática', emoji: '📐', cor: '#5b7db1', metaSemanalHoras: 5, topicos: edital('mat',
       ['Conjuntos', 'Funções do 1º grau', 'Funções do 2º grau', 'Geometria plana', 'Porcentagem', 'Juros simples e compostos', 'Probabilidade', 'Estatística básica'], 4) },
@@ -3043,6 +3321,13 @@ buscar('#itens-ciclo').addEventListener('change', lidarComEdicaoDoCiclo);
 buscar('#itens-ciclo').addEventListener('click', lidarComEdicaoDoCiclo);
 buscar('#botao-apagar-ciclo').addEventListener('click', apagarCiclo);
 buscar('#formulario-edital').addEventListener('submit', adicionarTopicos);
+buscar('#formulario-colar-edital').addEventListener('submit', evento => { evento.preventDefault(); lerEditalColado(); });
+buscar('#previa-colar-edital').addEventListener('change', evento => {
+  const caixa = evento.target.closest('[data-usar-materia]');
+  if (!caixa) return;
+  editalLido[Number(caixa.dataset.usarMateria)].usar = caixa.checked;
+  desenharPreviaDoEdital();
+});
 buscar('#formulario-simulado').addEventListener('submit', salvarSimulado);
 buscar('#formulario-simulado').addEventListener('input', mostrarPreviaSimulado);
 buscar('#botao-excluir-simulado').addEventListener('click', excluirSimulado);
@@ -3120,6 +3405,11 @@ document.addEventListener('click', evento => {
   if (editarSimulado) return abrirJanelaSimulado(dados.simulados.find(s => s.id === editarSimulado.dataset.editarSimulado));
   const abrirEdital = alvo.closest('[data-abrir-edital]');
   if (abrirEdital) return abrirJanelaEdital(abrirEdital.dataset.abrirEdital);
+  const etapaBotao = alvo.closest('[data-etapa-topico]');
+  if (etapaBotao) return marcarEtapaDoTopico(etapaBotao.dataset.etapaTopico, etapaBotao.dataset.etapa);
+  if (alvo.closest('[data-acao="colar-edital"]')) return abrirJanelaColarEdital();
+  if (alvo.closest('[data-acao="ler-edital"]')) return lerEditalColado();
+  if (alvo.closest('[data-acao="importar-edital"]')) return importarEditalColado();
   const marcarTopicoBotao = alvo.closest('[data-marcar-topico]');
   if (marcarTopicoBotao) return marcarTopico(marcarTopicoBotao.dataset.marcarTopico);
   const removerTopicoBotao = alvo.closest('[data-remover-topico]');
