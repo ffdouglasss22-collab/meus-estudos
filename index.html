@@ -439,6 +439,10 @@
           <input name="prazo" class="entrada-texto" type="date" required>
         </label>
       </div>
+      <label class="campo" id="campo-concluida-em" hidden>
+        <span>Concluí em</span>
+        <input name="concluidaEm" class="entrada-texto" type="date">
+      </label>
       <div class="linha-botoes">
         <button type="button" id="botao-excluir-tarefa" class="botao botao-perigo" hidden>Excluir</button>
         <button type="submit" class="botao botao-principal crescer">Salvar</button>
@@ -450,14 +454,24 @@
   <dialog id="janela-anotacao" class="janela">
     <form id="formulario-anotacao" method="dialog">
       <div class="janela-cabecalho">
-        <h2><svg class="icone" aria-hidden="true"><use href="#i-marcador"/></svg> Onde eu parei</h2>
+        <h2 id="titulo-janela-anotacao"><svg class="icone" aria-hidden="true"><use href="#i-nota"/></svg> Anotação do estudo</h2>
         <button type="button" class="botao-fechar" data-fechar aria-label="Fechar">✕</button>
       </div>
       <p id="tarefa-da-anotacao" class="dica"></p>
       <label class="campo">
-        <span>Parei em</span>
-        <input name="pagina" class="entrada-texto" maxlength="60" placeholder="Ex.: pág. 42 do PDF, aula 3, vídeo 15:20">
+        <span>Conteúdo que estudei</span>
+        <input name="conteudo" class="entrada-texto" maxlength="100" placeholder="Ex.: Funções do 2º grau, capítulo 3">
       </label>
+      <div class="campos-lado-a-lado">
+        <label class="campo">
+          <span>Onde parei</span>
+          <input name="pagina" class="entrada-texto" maxlength="60" placeholder="Ex.: pág. 42 do PDF, aula 3">
+        </label>
+        <label class="campo">
+          <span>Data que terminei</span>
+          <input name="data" class="entrada-texto" type="date" required>
+        </label>
+      </div>
       <label class="campo">
         <span>Observações</span>
         <textarea name="texto" class="entrada-texto area-texto" rows="4" maxlength="600"
@@ -465,7 +479,8 @@
       </label>
       <p id="erro-anotacao" class="mensagem-erro" hidden></p>
       <div class="linha-botoes">
-        <button type="submit" class="botao botao-principal crescer">Salvar anotação</button>
+        <button type="button" id="botao-cancelar-edicao-anotacao" class="botao botao-suave" hidden>Cancelar</button>
+        <button type="submit" id="botao-salvar-anotacao" class="botao botao-principal crescer">Salvar anotação</button>
       </div>
       <div id="historico-anotacoes" class="historico-anotacoes"></div>
     </form>

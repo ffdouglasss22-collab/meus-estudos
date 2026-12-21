@@ -54,7 +54,7 @@ function criarDadosVazios() {
   return {
     materias: [], // { id, nome, emoji, cor, metaSemanalHoras }
     sessoes: [],  // { id, materiaId, minutos, data: 'AAAA-MM-DD', criadaEm, origem: 'cronometro' | 'manual' }
-    tarefas: [],  // { id, titulo, tipo, materiaId, prazo: 'AAAA-MM-DD', concluida, concluidaEm, anotacoes: [{ id, data, pagina, texto, criadaEm }] }
+    tarefas: [],  // { id, titulo, tipo, materiaId, prazo: 'AAAA-MM-DD', concluida, concluidaEm, anotacoes: [{ id, data, conteudo, pagina, texto, criadaEm }] }
     modulos: [],  // { id, nome, materiaId, concluidoEm: 'AAAA-MM-DD', revisoesFeitas: ['AAAA-MM-DD', ...] }
     questoes: [], // { id, materiaId, moduloId (ou ''), data: 'AAAA-MM-DD', feitas, acertos }  (erros = feitas - acertos)
     metaSemanalTotalHoras: 0, // quantas horas quer estudar na semana (0 = usa a soma das matérias)
@@ -122,6 +122,7 @@ let filtroTarefas = 'pendentes';
 let materiaEmEdicao = null;
 let tarefaEmEdicao = null;
 let tarefaDaAnotacao = null;
+let anotacaoEmEdicao = null;
 let mesDoGrafico = null; // { ano, mes } do gráfico mensal (null = mês atual) // tarefa cuja janela de anotação está aberta
 let moduloEmEdicao = null;
 let subtelaTarefas = 'lista'; // 'lista' ou 'revisoes'
@@ -1034,19 +1035,25 @@ function quandoFoi(textoData) {
   return dias === 0 ? 'Hoje' : dias === -1 ? 'Ontem' : formatarDataCurta(textoData);
 }
 
+// Anotações em ordem: a do estudo mais recente por último
+function anotacoesEmOrdem(tarefa) {
+  return [...(tarefa.anotacoes || [])].sort((a, b) =>
+    a.data === b.data ? (a.criadaEm || 0) - (b.criadaEm || 0) : a.data.localeCompare(b.data));
+}
+
 // Última anotação da tarefa + botão "Anotar" (só aparece na tela de Tarefas)
 function desenharAnotacaoDaTarefa(tarefa) {
-  const anotacoes = tarefa.anotacoes || [];
+  const anotacoes = anotacoesEmOrdem(tarefa);
   const ultima = anotacoes[anotacoes.length - 1];
-  if (!ultima && tarefa.concluida) return '';
   const resumo = ultima ? `
       <button class="ultima-anotacao" data-anotar-tarefa="${tarefa.id}">
+        ${ultima.conteudo ? `<span class="conteudo-anotacao">${protegerTexto(ultima.conteudo)}</span>` : ''}
         ${ultima.pagina ? `<strong>${icone('marcador')} Parei em: ${protegerTexto(ultima.pagina)}</strong>` : ''}
         ${ultima.texto ? `<span class="texto-anotacao">${protegerTexto(ultima.texto)}</span>` : ''}
-        <small>${quandoFoi(ultima.data)}${anotacoes.length > 1 ? ` · ${anotacoes.length} anotações` : ''}</small>
+        <small>${icone('calendario')} Terminei: ${quandoFoi(ultima.data)}${anotacoes.length > 1 ? ` · ${anotacoes.length} anotações` : ''}</small>
       </button>` : '';
-  const botao = tarefa.concluida ? '' : `
-      <button class="botao-anotar" data-anotar-tarefa="${tarefa.id}">${icone('nota')} ${ultima ? 'Nova anotação' : 'Anotar onde parei'}</button>`;
+  const botao = `
+      <button class="botao-anotar" data-anotar-tarefa="${tarefa.id}">${icone('nota')} ${ultima ? 'Nova anotação' : 'Anotar o que estudei'}</button>`;
   return `<div class="anotacao-tarefa">${resumo}${botao}</div>`;
 }
 
@@ -1059,7 +1066,8 @@ function desenharItemTarefa(tarefa, comAnotacao = false) {
         aria-label="${tarefa.concluida ? 'Marcar como pendente' : 'Marcar como concluída'}">${tarefa.concluida ? '✓' : ''}</button>
       <button class="item-tarefa-texto" data-editar-tarefa="${tarefa.id}">
         <strong>${protegerTexto(tarefa.titulo)}</strong>
-        <small>${NOMES_TIPO_TAREFA[tarefa.tipo]} · ${materia.emoji} ${protegerTexto(materia.nome)} · ${formatarDataCurta(tarefa.prazo)}</small>
+        <small>${NOMES_TIPO_TAREFA[tarefa.tipo]} · ${materia.emoji} ${protegerTexto(materia.nome)} · ${tarefa.concluida && tarefa.concluidaEm
+          ? `concluída em ${formatarDataCurta(dataParaTexto(new Date(tarefa.concluidaEm)))}` : formatarDataCurta(tarefa.prazo)}</small>
       </button>
       <span class="selo ${selo.classe}">${selo.texto}</span>
       ${comAnotacao ? desenharAnotacaoDaTarefa(tarefa) : ''}
@@ -1621,7 +1629,22 @@ function abrirJanelaTarefa(tarefa = null) {
   formulario.titulo.value = tarefa ? tarefa.titulo : '';
   formulario.materia.value = tarefa ? tarefa.materiaId : dados.materias[0].id;
   formulario.prazo.value = tarefa ? tarefa.prazo : dataParaTexto(somarDias(new Date(), 1));
+  // "Concluí em" só aparece para tarefas já concluídas
+  const concluida = Boolean(tarefa && tarefa.concluida);
+  buscar('#campo-concluida-em').hidden = !concluida;
+  formulario.concluidaEm.value = concluida ? dataParaTexto(new Date(tarefa.concluidaEm || Date.now())) : '';
+  formulario.concluidaEm.max = hojeTexto();
   buscar('#janela-tarefa').showModal();
+}
+
+// Mantém o horário original se a data não mudou; se mudou, usa o meio-dia do dia escolhido
+function dataDeConclusao(tarefa, textoData) {
+  if (!tarefa.concluida) return null;
+  if (!textoData) return tarefa.concluidaEm || Date.now();
+  if (tarefa.concluidaEm && dataParaTexto(new Date(tarefa.concluidaEm)) === textoData) return tarefa.concluidaEm;
+  const data = textoParaData(textoData);
+  data.setHours(12);
+  return data.getTime();
 }
 
 function salvarTarefa(evento) {
@@ -1633,7 +1656,7 @@ function salvarTarefa(evento) {
     materiaId: formulario.materia.value,
     prazo: formulario.prazo.value,
     concluida: tarefaEmEdicao ? tarefaEmEdicao.concluida : false,
-    concluidaEm: tarefaEmEdicao ? tarefaEmEdicao.concluidaEm : null,
+    concluidaEm: tarefaEmEdicao ? dataDeConclusao(tarefaEmEdicao, formulario.concluidaEm.value) : null,
     anotacoes: tarefaEmEdicao ? (tarefaEmEdicao.anotacoes || []) : [],
   };
   if (tarefaEmEdicao) {
@@ -1670,57 +1693,90 @@ function marcarTarefa(id) {
 function abrirJanelaAnotacao(tarefaId) {
   tarefaDaAnotacao = dados.tarefas.find(t => t.id === tarefaId);
   if (!tarefaDaAnotacao) return;
-  const formulario = buscar('#formulario-anotacao');
-  formulario.reset();
-  buscar('#erro-anotacao').hidden = true;
   const materia = buscarMateria(tarefaDaAnotacao.materiaId);
   buscar('#tarefa-da-anotacao').textContent = `${materia.emoji} ${tarefaDaAnotacao.titulo}`;
-  // Mostra onde você parou da última vez como dica no campo
-  const comPagina = tarefaDaAnotacao.anotacoes.filter(a => a.pagina);
-  const ultimaPagina = comPagina[comPagina.length - 1];
-  formulario.pagina.placeholder = ultimaPagina
-    ? `Da última vez: ${ultimaPagina.pagina}`
-    : 'Ex.: pág. 42 do PDF, aula 3, vídeo 15:20';
+  prepararFormularioAnotacao(null);
   desenharHistoricoAnotacoes();
   buscar('#janela-anotacao').showModal();
 }
 
+// Deixa o formulário pronto para uma anotação nova (null) ou para editar uma que já existe
+function prepararFormularioAnotacao(anotacao) {
+  anotacaoEmEdicao = anotacao;
+  const formulario = buscar('#formulario-anotacao');
+  formulario.reset();
+  buscar('#erro-anotacao').hidden = true;
+  formulario.conteudo.value = anotacao ? anotacao.conteudo || '' : '';
+  formulario.pagina.value = anotacao ? anotacao.pagina || '' : '';
+  formulario.texto.value = anotacao ? anotacao.texto || '' : '';
+  formulario.data.value = anotacao ? anotacao.data : hojeTexto();
+  // Mostra onde você parou da última vez como dica no campo
+  const comPagina = anotacoesEmOrdem(tarefaDaAnotacao).filter(a => a.pagina);
+  const ultimaPagina = comPagina[comPagina.length - 1];
+  formulario.pagina.placeholder = !anotacao && ultimaPagina
+    ? `Da última vez: ${ultimaPagina.pagina}`
+    : 'Ex.: pág. 42 do PDF, aula 3';
+  buscar('#titulo-janela-anotacao').lastChild.textContent = anotacao ? ' Editar anotação' : ' Anotação do estudo';
+  buscar('#botao-salvar-anotacao').textContent = anotacao ? 'Salvar alterações' : 'Salvar anotação';
+  buscar('#botao-cancelar-edicao-anotacao').hidden = !anotacao;
+  buscarTodos('.item-anotacao').forEach(item =>
+    item.classList.toggle('editando', Boolean(anotacao) && item.dataset.anotacao === anotacao.id));
+}
+
 function desenharHistoricoAnotacoes() {
   const caixa = buscar('#historico-anotacoes');
-  const anotacoes = [...tarefaDaAnotacao.anotacoes].reverse(); // mais recente primeiro
+  const anotacoes = anotacoesEmOrdem(tarefaDaAnotacao).reverse(); // mais recente primeiro
   if (anotacoes.length === 0) { caixa.innerHTML = ''; return; }
-  caixa.innerHTML = `<p class="grupo-titulo">Anotações anteriores (${anotacoes.length})</p>` + anotacoes.map(anotacao => `
-    <div class="item-anotacao">
-      <div class="item-anotacao-texto">
-        <small>${quandoFoi(anotacao.data)}</small>
+  caixa.innerHTML = `<p class="grupo-titulo">Anotações (${anotacoes.length}) · toque para editar</p>` + anotacoes.map(anotacao => `
+    <div class="item-anotacao ${anotacaoEmEdicao && anotacaoEmEdicao.id === anotacao.id ? 'editando' : ''}" data-anotacao="${anotacao.id}">
+      <button type="button" class="item-anotacao-texto" data-editar-anotacao="${anotacao.id}">
+        <small>${icone('calendario')} Terminei: ${quandoFoi(anotacao.data)}</small>
+        ${anotacao.conteudo ? `<span class="conteudo-anotacao">${protegerTexto(anotacao.conteudo)}</span>` : ''}
         ${anotacao.pagina ? `<strong>${icone('marcador')} ${protegerTexto(anotacao.pagina)}</strong>` : ''}
         ${anotacao.texto ? `<p>${protegerTexto(anotacao.texto)}</p>` : ''}
-      </div>
+      </button>
       <button type="button" class="botao-remover" data-remover-anotacao="${anotacao.id}" aria-label="Apagar anotação">✕</button>
     </div>`).join('');
 }
 
 function salvarAnotacao(evento) {
+  evento.preventDefault();
   const formulario = evento.target;
+  const conteudo = formulario.conteudo.value.trim();
   const pagina = formulario.pagina.value.trim();
   const texto = formulario.texto.value.trim();
-  if (!pagina && !texto) {
-    evento.preventDefault();
-    const erro = buscar('#erro-anotacao');
-    erro.textContent = 'Escreva onde parou ou alguma observação.';
+  const data = formulario.data.value || hojeTexto();
+  const erro = buscar('#erro-anotacao');
+  if (!conteudo && !pagina && !texto) {
+    erro.textContent = 'Escreva o conteúdo que estudou, onde parou ou alguma observação.';
     erro.hidden = false;
     return;
   }
-  tarefaDaAnotacao.anotacoes.push({ id: criarId(), data: hojeTexto(), pagina, texto, criadaEm: Date.now() });
+  if (anotacaoEmEdicao) {
+    Object.assign(anotacaoEmEdicao, { conteudo, pagina, texto, data });
+  } else {
+    tarefaDaAnotacao.anotacoes.push({ id: criarId(), data, conteudo, pagina, texto, criadaEm: Date.now() });
+  }
+  const editou = Boolean(anotacaoEmEdicao);
   salvarDados();
   atualizarTudo();
-  mostrarAviso('Anotação salva');
+  buscar('#janela-anotacao').close();
+  mostrarAviso(editou ? 'Anotação atualizada' : 'Anotação salva');
+}
+
+function editarAnotacao(anotacaoId) {
+  const anotacao = tarefaDaAnotacao && tarefaDaAnotacao.anotacoes.find(a => a.id === anotacaoId);
+  if (!anotacao) return;
+  prepararFormularioAnotacao(anotacao);
+  buscar('#formulario-anotacao').conteudo.focus();
+  buscar('#janela-anotacao').scrollTop = 0;
 }
 
 async function removerAnotacao(anotacaoId) {
   if (!tarefaDaAnotacao) return;
   if (!(await pedirConfirmacao('Apagar esta anotação?', 'Apagar'))) return;
   tarefaDaAnotacao.anotacoes = tarefaDaAnotacao.anotacoes.filter(a => a.id !== anotacaoId);
+  if (anotacaoEmEdicao && anotacaoEmEdicao.id === anotacaoId) prepararFormularioAnotacao(null);
   salvarDados();
   atualizarTudo();
   desenharHistoricoAnotacoes();
@@ -1964,16 +2020,18 @@ async function carregarDadosDeExemplo() {
   const prazo = dias => dataParaTexto(somarDias(hoje, dias));
   const tarefas = [
     { titulo: 'Lista de exercícios de funções', tipo: 'tarefa', materiaId: 'mat', prazo: prazo(-1), concluida: false, anotacoes: [
-      { id: 'a1', data: prazo(-2), pagina: 'pág. 18 do PDF', texto: 'Fiz até a questão 8.', criadaEm: 1 },
-      { id: 'a2', data: prazo(-1), pagina: 'pág. 23 do PDF (questão 14)', texto: 'Errei a 12 e a 13: rever gráfico da função crescente/decrescente.', criadaEm: 2 },
+      { id: 'a1', data: prazo(-2), conteudo: 'Funções: domínio e imagem', pagina: 'pág. 18 do PDF', texto: 'Fiz até a questão 8.', criadaEm: 1 },
+      { id: 'a2', data: prazo(-1), conteudo: 'Funções crescentes e decrescentes', pagina: 'pág. 23 do PDF (questão 14)', texto: 'Errei a 12 e a 13: rever gráfico da função crescente/decrescente.', criadaEm: 2 },
     ] },
     { titulo: 'Revisar vocabulário (unidade 4)', tipo: 'tarefa', materiaId: 'ing', prazo: prazo(0), concluida: false },
     { titulo: 'Redação: tema sobre tecnologia', tipo: 'entrega', materiaId: 'red', prazo: prazo(1), concluida: false },
     { titulo: 'Prova de genética', tipo: 'prova', materiaId: 'bio', prazo: prazo(3), concluida: false, anotacoes: [
-      { id: 'a3', data: prazo(0), pagina: 'Aula 4, vídeo 15:20', texto: 'Falta estudar heredogramas. Pedir resumo para a professora.', criadaEm: 3 },
+      { id: 'a3', data: prazo(0), conteudo: 'Leis de Mendel', pagina: 'Aula 4, vídeo 15:20', texto: 'Falta estudar heredogramas. Pedir resumo para a professora.', criadaEm: 3 },
     ] },
     { titulo: 'Simulado de matemática', tipo: 'prova', materiaId: 'mat', prazo: prazo(9), concluida: false },
-    { titulo: 'Resumo de citologia', tipo: 'tarefa', materiaId: 'bio', prazo: prazo(-2), concluida: true, concluidaEm: Date.now() - 86400000 },
+    { titulo: 'Resumo de citologia', tipo: 'tarefa', materiaId: 'bio', prazo: prazo(-2), concluida: true, concluidaEm: Date.now() - 86400000, anotacoes: [
+      { id: 'a4', data: prazo(-1), conteudo: 'Organelas e membrana plasmática', pagina: 'Fim do capítulo 2', texto: 'Resumo pronto. Revisar mitocôndria antes da prova.', criadaEm: 4 },
+    ] },
     { titulo: 'Listening practice', tipo: 'tarefa', materiaId: 'ing', prazo: prazo(-4), concluida: true, concluidaEm: Date.now() - 4 * 86400000 },
   ].map((tarefa, indice) => ({ id: criarId() + indice, concluidaEm: null, anotacoes: [], ...tarefa }));
 
@@ -2032,6 +2090,7 @@ buscar('#botao-excluir-tarefa').addEventListener('click', excluirTarefa);
 buscar('#formulario-materia').addEventListener('submit', salvarMateria);
 buscar('#formulario-tarefa').addEventListener('submit', salvarTarefa);
 buscar('#formulario-anotacao').addEventListener('submit', salvarAnotacao);
+buscar('#botao-cancelar-edicao-anotacao').addEventListener('click', () => prepararFormularioAnotacao(null));
 buscar('#campo-meta-total').addEventListener('change', salvarMetaTotal);
 buscar('#campo-meta-total').addEventListener('keydown', evento => { if (evento.key === 'Enter') evento.target.blur(); });
 buscar('#botao-mes-anterior').addEventListener('click', () => mudarMesDoGrafico(-1));
@@ -2121,6 +2180,8 @@ document.addEventListener('click', evento => {
 
   const removerAnotacaoBotao = alvo.closest('[data-remover-anotacao]');
   if (removerAnotacaoBotao) return removerAnotacao(removerAnotacaoBotao.dataset.removerAnotacao);
+  const editarAnotacaoBotao = alvo.closest('[data-editar-anotacao]');
+  if (editarAnotacaoBotao) return editarAnotacao(editarAnotacaoBotao.dataset.editarAnotacao);
 
   const marcar = alvo.closest('[data-marcar-tarefa]');
   if (marcar) return marcarTarefa(marcar.dataset.marcarTarefa);

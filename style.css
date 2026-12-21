@@ -251,7 +251,11 @@ h2 { font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
 .historico-anotacoes { margin-top: 18px; }
 .historico-anotacoes:empty { display: none; }
 .item-anotacao { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--cor-borda); }
-.item-anotacao-texto { flex: 1; min-width: 0; }
+.item-anotacao-texto { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.item-anotacao.editando { background: var(--primaria-clara); border-radius: 12px; padding: 10px; margin: 0 -10px; border-top-color: transparent; }
+.conteudo-anotacao { font-weight: 700; font-size: .92rem; color: var(--cor-texto); overflow-wrap: anywhere; }
+.item-anotacao-texto small, .ultima-anotacao small { display: inline-flex; align-items: center; gap: 5px; }
+.item-anotacao-texto small .icone, .ultima-anotacao small .icone { width: 14px; height: 14px; }
 .item-anotacao-texto small { color: var(--cor-texto-suave); font-size: .76rem; font-weight: 600; }
 .item-anotacao-texto strong { display: flex; align-items: center; gap: 6px; color: var(--alerta); font-size: .9rem; }
 .item-anotacao-texto p { font-size: .9rem; white-space: pre-line; overflow-wrap: anywhere; margin-top: 2px; }
