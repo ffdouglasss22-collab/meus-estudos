@@ -17,6 +17,13 @@ create table if not exists public.acessos (
 -- Ninguém consegue alterar nada pelo app (só as funções do servidor).
 alter table public.acessos enable row level security;
 
+-- Quem pode usar a tabela pela API de Dados:
+-- - pessoas logadas: só LER (e a regra abaixo limita à própria linha)
+-- - funções do servidor (service_role): ler e gravar
+revoke all on public.acessos from anon, authenticated;
+grant select on public.acessos to authenticated;
+grant select, insert, update, delete on public.acessos to service_role;
+
 drop policy if exists "cada um ve o proprio acesso" on public.acessos;
 create policy "cada um ve o proprio acesso" on public.acessos
   for select to authenticated
