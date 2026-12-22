@@ -12,7 +12,7 @@
    - linkDeCompra: o link do checkout da Hotmart
    ========================================================= */
 window.CONFIG_ACESSO = {
-  enderecoDoSupabase: '',
-  chavePublica: '',
+  enderecoDoSupabase: 'https://jfoxkvlzvulyqudrxczg.supabase.co',
+  chavePublica: 'sb_publishable_gRb-ypkcZzm_YWzXEIUxGg_0PIbsW4R',
   linkDeCompra: '',
 };
