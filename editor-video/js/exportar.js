@@ -4,10 +4,10 @@ function esticar(b, vel) { // muda a velocidade sem mudar o tom da voz (WSOLA)
   for (let k = 0, p = 0; p < n; k++, p += H) { let q = Math.round(p * vel); if (k) { const ref = ant + H; let best = -1e18, bo = 0; for (let d = -K; d <= K; d += 6) { let s = 0; const z = q + d; if (z < 0) continue; for (let i = 0; i < H; i += 8) s += (a[ref + i] || 0) * (a[z + i] || 0); if (s > best) { best = s; bo = d; } } q = Math.max(0, q + bo); } ant = q; for (let c = 0; c < dst.length; c++) for (let i = 0; i < W && p + i < n; i++) dst[c][p + i] += (src[c][q + i] || 0) * (k || i >= H ? win[i] : 1); } return o;
 }
 async function mixarSom(p, tot, prog) {
-  const ini = inicios(p), it = [...p.main.map((c, i) => ({ c, st: ini[i] })), ...p.over.map(c => ({ c, st: c.start })), ...p.audio.map(c => ({ c, st: c.start, a: 1 }))].filter(({ c, st }) => c.vol > 0 && st < tot && midias.get(c.mid)?.picos); if (!it.length) return null;
+  const ini = inicios(p), it = [...p.main.map((c, i) => ({ c, st: ini[i] })), ...p.over.map(c => ({ c, st: c.start })), ...p.audio.map(c => ({ c, st: c.start, a: 1 }))].filter(({ c, st }) => c.vol > 0 && st < tot && fonteSom(c)?.picos); if (!it.length) return null;
   const x = new OfflineAudioContext(2, Math.ceil(tot * 48000), 48000), lim = x.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 12; lim.connect(x.destination); let k = 0;
   for (const { c, st, a } of it) {
-    if (prog.cancelado) throw new Cancelado(); prog.passo(.08 * k++ / it.length, 'Preparando o som…'); const vis = Math.min(durClip(c), tot - st); let b = await audioTrecho(midias.get(c.mid), c.in, c.in + vis * c.speed); if (!b) continue; b = esticar(b, c.speed);
+    if (prog.cancelado) throw new Cancelado(); prog.passo(.08 * k++ / it.length, 'Preparando o som…'); const vis = Math.min(durClip(c), tot - st); let b = await audioTrecho(fonteSom(c), c.in, c.in + vis * c.speed); if (!b) continue; b = esticar(b, c.speed);
     const s = x.createBufferSource(), g = x.createGain(); s.buffer = b; s.connect(g); g.connect(lim); const N = Math.max(2, Math.ceil(vis * 20)); let dk = 1; for (let i = 0; i <= N; i++) { const tl = vis * i / N; if (a && c.duck) { const f = falaEm(p, st + tl, ini); dk = lerp(dk, f ? .25 : 1, f ? .5 : .17); } let v = volumeEm(p, c, tl) * dk; if (i === N) v = tl < durClip(c) - .01 ? v : v; g.gain[i ? 'linearRampToValueAtTime' : 'setValueAtTime'](v, st + tl); } s.start(st, 0, vis);
   }
   return x.startRendering();

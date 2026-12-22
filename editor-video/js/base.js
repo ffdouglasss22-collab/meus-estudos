@@ -31,6 +31,7 @@ const ICONES = {
   duplicar: 'M8 8h12v12H8zM16 8V4H4v12h4', mais: 'M12 5v14M5 12h14', menos: 'M5 12h14', som: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 010 6M18.500 6a8 8 0 010 12',
   mudo: 'M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6', midia: 'M3 5h18v14H3zM10 9l5 3-5 3z', texto: 'M5 6V4h14v2M12 4v16M9 20h6',
   modelo: 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z', ajuste: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', fechar: 'M6 6l12 12M18 6L6 18',
+  brilho: 'M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3zM19 3v4M17 5h4', marca: 'M12 3l8 4v5c0 5-3.500 8-8 9-4.500-1-8-4-8-9V7zM9 12l2 2 4-4', mic: 'M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3', varios: 'M4 4h10v10H4zM18 8v10H8M6.500 9l2 2 3.500-4',
   exportar: 'M12 15V3M8 7l4-4 4 4M4 14v6h16v-6', projeto: 'M3 6h7l2 3h9v11H3z', foto: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5', inicio: 'M6 5v14M19 5l-10 7 10 7z', ima: 'M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4z',
 };
 function icone(nome) {
@@ -77,8 +78,8 @@ const DB = {
   _p: null,
   abrir() {
     return this._p ||= new Promise((ok, erro) => {
-      const r = indexedDB.open('editor-video', 1);
-      r.onupgradeneeded = () => ['midias', 'projetos', 'modelos'].forEach(n => r.result.createObjectStore(n, { keyPath: 'id' }));
+      const r = indexedDB.open('editor-video', 2);
+      r.onupgradeneeded = () => ['midias', 'projetos', 'modelos', 'extras'].forEach(n => r.result.objectStoreNames.contains(n) || r.result.createObjectStore(n, { keyPath: 'id' }));
       r.onsuccess = () => ok(r.result); r.onerror = () => erro(r.error);
     });
   },
@@ -222,6 +223,7 @@ async function carregarMidia(id) {
   const m = await DB.pegar('midias', id).catch(() => null); if (!m) return null;
   m.url = URL.createObjectURL(m.blob); midias.set(id, m);
   if (m.kind === 'image') { m._img = new Image(); m._img.src = m.url; await m._img.decode().catch(() => { }); }
+  if (m.limpo) await carregarMidia(m.limpo);
   return m;
 }
 /* Trechos com fala, a partir do volume */

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Editor que copia edição</title>
-<meta name="claude:search" content="Editor de vídeo em português que roda no navegador. A pessoa coloca um vídeo modelo, o editor descobre cortes, transições, zoom, cores, textos e batida, e aplica essa edição nos vídeos brutos dela. Tem linha do tempo, textos, legendas, áudio, filtros, fundo verde e exportação em MP4. Tela escura com prévia e linha do tempo, parecido com CapCut ou Premiere.">
+<meta name="claude:search" content="Editor de vídeo em português que roda no navegador. A pessoa coloca um vídeo modelo, o editor descobre cortes, transições, zoom, cores, textos e batida, e aplica essa edição nos vídeos brutos dela. Tem linha do tempo, legenda automática, narração, sons, figurinhas, marca salva, filtros, fundo verde e exportação em MP4. Tela escura com prévia e linha do tempo, parecido com CapCut ou Premiere.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#17191b">
 <link rel="manifest" href="manifest.webmanifest">
@@ -42,6 +42,7 @@
 <div id="aviso" role="status" aria-live="polite"></div>
 <input type="file" id="arqMidia" accept="video/*,image/*,audio/*,.mkv,.mov" multiple hidden>
 <input type="file" id="arqModelo" accept="video/*,.mkv,.mov" hidden>
+<input type="file" id="arqLogo" accept="image/*" hidden>
 <input type="file" id="arqSRT" accept=".srt,.vtt,text/plain" hidden>
 <script src="vendor/mediabunny.js"></script>
 <script src="js/base.js"></script>
@@ -49,6 +50,10 @@
 <script src="js/analise.js"></script>
 <script src="js/modelos.js"></script>
 <script src="js/estado.js"></script>
+<script src="js/som.js"></script>
+<script src="js/marca.js"></script>
+<script src="js/raiox.js"></script>
+<script src="js/legendas.js"></script>
 <script src="js/previa.js"></script>
 <script src="js/exportar.js"></script>
 <script src="js/ia.js"></script>

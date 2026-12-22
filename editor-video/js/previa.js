@@ -20,7 +20,8 @@ const Previa = {
     const L = camadas(P, t), r = [], ini = inicios(P); if (L.ant) r.push([L.ant.c, L.ant.t, 0]); if (L.cur) { const i = P.main.indexOf(L.cur.c); r.push([L.cur.c, L.cur.t, volumeEm(P, L.cur.c, t - ini[i])]); }
     for (const o of L.over) r.push([o.c, o.t, volumeEm(P, o.c, o.tl)]); const fala = falaEm(P, t, ini); this.duck = lerp(this.duck ?? 1, fala ? .25 : 1, fala ? .2 : .06);
     for (const a of P.audio) { const tl = t - a.start; if (tl >= 0 && tl < durClip(a)) r.push([a, a.in + tl * a.speed, volumeEm(P, a, tl) * (a.duck ? this.duck : 1)]); }
-    return { L, r: r.filter(([c]) => { const k = midias.get(c.mid)?.kind; return k && k !== 'image'; }) };
+    for (let i = r.length - 1; i >= 0; i--) { const [c, t, v] = r[i], m = midias.get(c.mid); if (c.limpar && m?.limpo && midias.get(m.limpo) && v > 0) { r[i] = [c, t, 0]; r.push([{ id: c.id + '~', mid: m.limpo, speed: c.speed, vol: c.vol }, t, v]); } }
+    if (this.mudo) r.forEach(k => k[2] = 0); return { L, r: r.filter(([c]) => { const k = midias.get(c.mid)?.kind; return k && k !== 'image'; }) };
   },
   quadro() {
     const agora = performance.now(); if (this.exportando) return; if (!this.tocando && !this.sujo) return;
@@ -33,12 +34,12 @@ const Previa = {
     }
     this.trava = esperando && (this.trava || agora) ; if (this.trava && agora - this.trava > 2500) this.trava = 0;
     if (this.tocando) { const k = clipEm(tempo), px = k && P.main[k.i + 1]; if (px && midias.get(px.mid)?.kind === 'video' && k.ini + durClip(k.c) - tempo < 1.6) { const o = this.el(px); vivos.add(px.id); if (o.v.paused && o.v.readyState > 0 && Math.abs(o.v.currentTime - px.in) > .03 && !o.v.seeking) o.v.currentTime = px.in; } }
-    for (const [id, o] of this.els) if (!vivos.has(id)) { if (!o.v.paused) o.v.pause(); if (o.g) o.g.gain.value = 0; if (agora - o.uso > 4000 || this.els.size > 10) this.soltar(id); }
+    for (const [id, o] of this.els) if (!vivos.has(id)) { if (!o.v.paused) o.v.pause(); if (o.g) o.g.gain.value = 0; if (agora - o.uso > 4000 || this.els.size > 12) this.soltar(id); }
     desenharQuadro(this.x, this.cv.width, this.cv.height, P, tempo, k => this.imagem(k.c), L); this.marcar(L); this.sujo = !!this.refazer; this.refazer = false; if (this.tocando) UI.cursor(true);
   },
   imagem(c) { const m = midias.get(c.mid); if (!m) return null; if (m.kind === 'image') return m._img?.complete ? { src: m._img, w: m.w, h: m.h } : null; const o = this.els.get(c.id); if (!o || o.v.readyState < 2) { return o?.ult ? { src: o.ult, w: o.ult.width, h: o.ult.height } : null; } return { src: o.v, w: o.v.videoWidth, h: o.v.videoHeight }; },
   caixa(s = sel) { // retângulo do item selecionado, em pixels do canvas
-    const c = achar(s); if (!c || s.tr === 'audio') return null; const W = this.cv.width, H = this.cv.height; if (s.tr === 'text') { if (tempo < c.start || tempo >= c.end) return null; this.x.save(); const m = medirTexto(this.x, W, H, c); this.x.restore(); return { x: W / 2 + c.x * W - m.w / 2 - 8, y: H / 2 + c.y * H - m.h / 2 - 6, w: m.w + 16, h: m.h + 12 }; }
+    let c = achar(s); if (!c || s.tr === 'audio') return null; c = emPonto(c, tempoPonto(s)); const W = this.cv.width, H = this.cv.height; if (s.tr === 'text') { if (tempo < c.start || tempo >= c.end) return null; this.x.save(); const m = medirTexto(this.x, W, H, c); this.x.restore(); return { x: W / 2 + c.x * W - m.w / 2 - 8, y: H / 2 + c.y * H - m.h / 2 - 6, w: m.w + 16, h: m.h + 12 }; }
     const m = midias.get(c.mid); if (!m || s.tr !== 'over' || tempo < c.start || tempo >= c.start + durClip(c)) return null; const e = (c.fit === 'cover' ? Math.max : Math.min)(W / m.w, H / m.h) * c.scale; return { x: W / 2 + c.x * W - m.w * e / 2, y: H / 2 + c.y * H - m.h * e / 2, w: m.w * e, h: m.h * e };
   },
   marcar() { if (this.tocando) return; const b = this.caixa(); if (!b) return; const x = this.x; x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.strokeStyle = '#ff5b4a'; x.lineWidth = 2.5; x.setLineDash([9, 6]); x.strokeRect(b.x, b.y, b.w, b.h); x.setLineDash([]); },

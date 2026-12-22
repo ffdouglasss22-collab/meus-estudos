@@ -64,7 +64,7 @@ function movimento(A, B) {
     const c = sad(bx, by), l = sad(bx - 1, by), r = sad(bx + 1, by), u = sad(bx, by - 1), d = sad(bx, by + 1), sub = (m, p) => { const q = m + p - 2 * c; return q > 0 ? clamp((m - p) / (2 * q), -.5, .5) : 0; };
     pts.push([x + N / 2 - w / 2, y + N / 2 - h / 2, bx + sub(l, r), by + sub(u, d)]);
   }
-  if (pts.length < 6) return null; let sel = pts, s = 0, tx = 0, ty = 0;
+  if (pts.length < 10) return null; let sel = pts, s = 0, tx = 0, ty = 0;
   for (let k = 0; k < 4; k++) {
     const n = sel.length, mx = media_(sel.map(p => p[0])), my = media_(sel.map(p => p[1])), mu = media_(sel.map(p => p[2])), mv = media_(sel.map(p => p[3])); let nu = 0, de = 0;
     for (const p of sel) { nu += (p[0] - mx) * (p[2] - mu) + (p[1] - my) * (p[3] - mv); de += (p[0] - mx) ** 2 + (p[1] - my) ** 2; } s = nu / (de || 1); tx = mu - s * mx; ty = mv - s * my;
@@ -72,12 +72,13 @@ function movimento(A, B) {
   }
   return sel.length < pts.length * .35 ? null : { s: 1 + s, tx: tx / w, ty: ty / h };
 }
+function mesmaCena(a, b) { const m = f => [0, 1, 2].map(c => { let s = 0; for (let i = c; i < f.length; i += 3) s += f[i]; return s / (f.length / 3); }), p = m(a), q = m(b); return Math.abs(p[0] - q[0]) < 22 && Math.abs(p[1] - q[1]) < 6 && Math.abs(p[2] - q[2]) < 6; }
 /* Mesmo enquadramento com zoom diferente antes e depois do corte ("punch-in")? */
 function puxadaZoom(A, B) {
   const N = 40, am = (I, s, dx, dy) => { const o = new Float32Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const u = Math.round(I.w * (.5 + ((x + .5) / N - .5) * .62 * s + dx)), v = Math.round(I.h * (.5 + ((y + .5) / N - .5) * .62 * s + dy)); o[y * N + x] = u < 0 || v < 0 || u >= I.w || v >= I.h ? 0 : I.d[v * I.w + u]; } const m = media_(o); let q = 0; for (let i = 0; i < o.length; i++) { o[i] -= m; q += o[i] * o[i]; } q = Math.sqrt(q) || 1; for (let i = 0; i < o.length; i++) o[i] /= q; return o; };
   const ref = am(A, 1, 0, 0); let best = [0, 1], um = 0;
   for (let s = .7; s <= 1.45; s += .05) for (let dx = -.09; dx <= .091; dx += .03) for (let dy = -.09; dy <= .091; dy += .03) { const b = am(B, s, dx, dy); let c = 0; for (let i = 0; i < b.length; i++) c += ref[i] * b[i]; if (c > best[0]) best = [c, s]; if (Math.abs(s - 1) < .01 && c > um) um = c; }
-  return best[0] > .84 ? { z: best[0] - um > .03 ? best[1] : 1, c: best[0] } : null;
+  return best[0] > .84 || best[0] > .58 && best[0] - um > .1 ? { z: best[0] - um > .03 ? best[1] : 1, c: best[0] } : null;
 }
 
 /* ---------- Batida da música ---------- */
@@ -129,11 +130,12 @@ async function analisarModelo(m, prog) {
     if (ocup[i] || !alto(i)) continue; let j = i, falha = 0; while (j + 1 < n && !ocup[j + 1] && falha < 2) { if (alto(j + 1) || D[j + 1] > Math.max(4.5, D[i] * .3)) falha = 0; else falha++; j++; } j -= falha;
     let pi = i; for (let k = i; k <= j; k++) if (D[k] > D[pi]) pi = k; let resto = 0; for (let k = i; k <= j; k++) if (k !== pi) resto = Math.max(resto, D[k]);
     if (j - i < 2 || D[pi] > resto * 2.3) { if (D[pi] > Math.max(8, loc(pi) * 3.5 + 4)) { ev.push({ t: T[pi], type: 'corte', dur: 0, i: pi }); marcar(pi - 1, pi + 1); } i = Math.max(pi, i); continue; }
-    const A = F[Math.max(0, i - 1)], B = F[Math.min(n - 1, j)], dif = difer(A, B); if (dif < 9 || T[j] - T[i] > 1.2) { i = j; continue; }
+    const A = F[Math.max(0, i - 1)], B = F[Math.min(n - 1, j)], dif = difer(A, B); const media = media_(Array.from(D.slice(i, j + 1))), forte = media > 18; // cenas parecidas também podem deslizar
+    if (dif < 9 && !forte || T[j] - T[i] > 1.2) { i = j; continue; }
     // deslizar: o quadro do meio é A empurrado por B
     let bom = [1e9, null], k = (i + j) >> 1; for (const [tp, dx, dy] of [['esq', -1, 0], ['dir', 1, 0], ['cima', 0, -1], ['baixo', 0, 1]]) for (let q = 2; q < CEL - 1; q++) { let s = 0; for (let y = 0; y < CEL; y++) for (let X = 0; X < CEL; X++) { let ox = X - dx * q, oy = y - dy * q, G = A; if (ox < 0 || oy < 0 || ox >= CEL || oy >= CEL) { ox += dx * CEL; oy += dy * CEL; G = B; } const u = (y * CEL + X) * 3, v = (oy * CEL + ox) * 3; s += Math.abs(F[k][u] - G[v]) + Math.abs(F[k][u + 1] - G[v + 1]) + Math.abs(F[k][u + 2] - G[v + 2]); } s /= CEL * CEL; if (s < bom[0]) bom = [s, tp]; }
     let R = 0; for (let q = 0; q < A.length; q++) R += Math.abs(F[k][q] - (A[q] + B[q]) / 2); R /= A.length / 3;
-    const type = bom[0] < dif * .33 && bom[0] < R ? bom[1] : R < dif * .28 ? 'fade' : D[pi] > 25 ? 'chicote' : 'zoom'; ev.push({ t: T[Math.max(0, i - 1)], type, dur: clamp(T[j] - T[i - 1], .15, 1) }); marcar(i - 2, j + 2); i = j;
+    const type = bom[0] < Math.max(dif, forte ? media : 0) * .33 && (bom[0] < R || dif < 9) ? bom[1] : R < dif * .28 ? 'fade' : D[pi] > 25 ? 'chicote' : 'zoom'; ev.push({ t: T[Math.max(0, i - 1)], type, dur: clamp(T[j] - T[i - 1], .15, 1) }); marcar(i - 2, j + 2); i = j;
   }
   { // dissolver: quadro do meio ≈ média das pontas
     const cand = []; for (const seg of [.13, .25, .45]) { const q = Math.max(2, Math.round(seg * fps)); for (let i = q; i + q < n; i++) { let oc = 0; for (let k = i - q; k <= i + q; k++) oc |= ocup[k]; if (oc) continue; const A = F[i - q], B = F[i + q], E = difer(A, B); if (E < 13) continue; let R = 0; for (let k = 0; k < A.length; k++) R += Math.abs(F[i][k] - (A[k] + B[k]) / 2); R /= A.length / 3; const an = i - 2 * q >= 0 ? difer(F[i - 2 * q], A) : 0, dp = i + 2 * q < n ? difer(B, F[i + 2 * q]) : 0; if (R / E < .2) cand.push({ i, q, E, v: E * (1 - R / E) - (an + dp) * .6 }); } }
@@ -145,9 +147,10 @@ async function analisarModelo(m, prog) {
   const shots = []; let t0 = 0; for (let k = 0; k <= E.length; k++) { const t1 = k < E.length ? E[k].t : dur; shots.push({ t: t0, d: +(t1 - t0).toFixed(3), trans: k ? { type: E[k - 1].type, dur: +E[k - 1].dur.toFixed(2) } : ini || { type: 'corte', dur: 0 }, s0: 1, s1: 1, px: 0, py: 0, base: 1 }); t0 = t1; }
   let zAcum = 1;
   for (let k = 0; k < shots.length; k++) {
-    const s = shots[k], a = s.t + s.trans.dur + .04, b = s.t + s.d - .06, q = cz.filter(c => c.t >= a && c.t <= b); let z = 1, tx = 0, ty = 0, ok = 0; for (let i = 1; i < q.length; i++) { const v = movimento(q[i - 1].g, q[i].g); if (v) { z *= v.s; tx += v.tx; ty += v.ty; ok++; } }
+    const s = shots[k], a = s.t + s.trans.dur + .04, b = s.t + s.d - .06, q = cz.filter(c => c.t >= a && c.t <= b); let z = 1, tx = 0, ty = 0, ok = 0; const lz = []; for (let i = 1; i < q.length; i++) { const v = movimento(q[i - 1].g, q[i].g); if (v) { lz.push(Math.log(v.s)); tx += v.tx; ty += v.ty; ok++; } }
+    if (lz.length) { lz.sort((x, y) => x - y); const c = lz.length > 4 ? Math.round(lz.length * .2) : 0, r = lz.slice(c, lz.length - c); z = Math.exp(media_(r) * lz.length); if (r.filter(v => v * Math.sign(z - 1) > .0015).length < r.length * .6) z = 1; } // zoom de edição é constante; gente andando não
     if (ok > 0 && ok >= (q.length - 1) * .5 && q.length > 1) { const ext = clamp(s.d / Math.max(.2, q.at(-1).t - q[0].t), 1, 1.8); z = clamp(z ** ext, .7, 1.45); if (Math.abs(z - 1) > .03) { if (z > 1) s.s1 = +z.toFixed(3); else s.s0 = +(1 / z).toFixed(3); } if (Math.hypot(tx, ty) > .07) { s.px = clamp(tx * ext, -.25, .25); s.py = clamp(ty * ext, -.2, .2); } }
-    if (k && s.trans.type === 'corte') { const A = cz.filter(c => c.t < s.t - .01).at(-1), B = cz.find(c => c.t >= s.t + .01), v = A && B && B.t - A.t < .6 ? puxadaZoom(A.g, B.g) : null; if (v) { s.continua = true; zAcum = zAcum * shots[k - 1].s1 * v.z / s.s0; } else zAcum = 1; } else zAcum = 1; s.base = +clamp(zAcum, .6, 1.8).toFixed(2);
+    if (k && s.trans.type === 'corte') { const A = cz.filter(c => c.t < s.t - .01).at(-1), B = cz.find(c => c.t >= s.t + .01), v = A && B && B.t - A.t < .6 && mesmaCena(F[A.i], F[B.i]) ? puxadaZoom(A.g, B.g) : null; if (v) { s.continua = true; zAcum = zAcum * shots[k - 1].s1 * v.z / s.s0; } else zAcum = 1; } else zAcum = 1; s.base = +clamp(zAcum, .6, 1.8).toFixed(2);
   }
   for (let i = 0; i < shots.length;) { let j = i + 1; while (j < shots.length && shots[j].continua) j++; const mn = Math.min(...shots.slice(i, j).map(s => s.base)); for (let k = i; k < j; k++) { shots[k].base = +clamp(shots[k].base / mn, 1, 1.6).toFixed(2); if (shots[k].base < 1.06) shots[k].base = 1; } i = j; }
 

@@ -78,9 +78,12 @@ function ruido() {
   if (_ruido) return _ruido; const c = _ruido = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), d = x.createImageData(256, 256);
   for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() * 255; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); return c;
 }
+/* Pontos de animação: t é o tempo na fonte (clipes) ou desde o início (textos) */
+const PROPS_KF = ['x', 'y', 'scale', 'size', 'rot', 'op'];
+function emPonto(c, t) { const k = c.kf; if (!k?.length) return c; let i = 0; while (i < k.length && k[i].t <= t) i++; const a = k[Math.max(0, i - 1)], b = k[Math.min(k.length - 1, i)], u = a === b ? 0 : suave(clamp((t - a.t) / (b.t - a.t), 0, 1)), r = { ...c }; for (const n of PROPS_KF) if (a[n] != null && b[n] != null) r[n] = lerp(a[n], b[n], u); return r; }
 let _peq;
 function desenharClip(x, L, img, W, H, over) {
-  if (!img) return; const { c } = L, g = c.grade || {}; let { src, w, h } = img; if (!w || !h) return;
+  if (!img) return; const c = emPonto(L.c, L.t), g = c.grade || {}; let { src, w, h } = img; if (!w || !h) return;
   src = Cor.aplicar(src, w, h, c, Math.max(W, H) * 1.5, midias.get(c.mid)?.cor);
   const u = suave(clamp(L.p, 0, 1)), kb = c.kb || {}, z = (c.scale ?? 1) * lerp(kb.s0 ?? 1, kb.s1 ?? 1, u);
   let base = c.fit === 'cover' ? Math.max(W / w, H / h) : Math.min(W / w, H / h); base *= z;
@@ -92,7 +95,8 @@ function desenharClip(x, L, img, W, H, over) {
     q.imageSmoothingQuality = 'high'; q.drawImage(src, (_peq.width - w * e) / 2, (_peq.height - h * e) / 2, w * e, h * e); q.fillStyle = 'rgba(0,0,0,.25)'; q.fillRect(0, 0, 99, 99);
     x.imageSmoothingQuality = 'high'; x.drawImage(_peq, 0, 0, W, H);
   }
-  x.translate(W / 2 + px * W, H / 2 + py * H); if (c.rot) x.rotate(c.rot * Math.PI / 180); if (c.flip) x.scale(-1, 1);
+  let af = 1; if (over && c.anim && c.anim !== 'nada') { const t = L.tl, v = clamp(t / .35, 0, 1) - 1; if (c.anim === 'pop') af = v < 0 ? Math.max(.01, 1 + 2.7 * v ** 3 + 1.7 * v * v) : 1; if (c.anim === 'sobe') { x.globalAlpha *= clamp(t / .3, 0, 1); x.translate(0, (1 - saida(v + 1)) * H * .12); } if (c.anim === 'pulsa') af = 1 + .08 * Math.sin(t * 7); if (c.anim === 'quica') x.translate(0, -Math.abs(Math.sin(t * 4.5)) * H * .025); }
+  x.translate(W / 2 + px * W, H / 2 + py * H); if (over && c.anim === 'balanca') x.rotate(Math.sin(L.tl * 6) * .16); if (over && c.anim === 'gira') x.rotate(L.tl * 2.4); if (af !== 1) x.scale(af, af); if (c.rot) x.rotate(c.rot * Math.PI / 180); if (c.flip) x.scale(-1, 1);
   const dw = w * base, dh = h * base;
   if (c.radius) { x.beginPath(); x.roundRect(-dw / 2, -dh / 2, dw, dh, Math.min(dw, dh) * c.radius / 2); x.clip(); }
   x.imageSmoothingQuality = 'high'; x.drawImage(src, -dw / 2, -dh / 2, dw, dh); x.restore();
@@ -135,6 +139,7 @@ function medirTexto(x, W, H, k) {
   const lh = tam * 1.18; return { tam, linhas, lh, n, w: Math.max(...linhas.map(l => l.w)), h: lh * linhas.length };
 }
 function desenharTexto(x, W, H, k, t) {
+  k = emPonto(k, t - k.start);
   x.save(); const M = medirTexto(x, W, H, k), { tam, linhas, lh, n } = M, tl = t - k.start, d = k.end - k.start, ent = Math.min(k.adur || .3, d / 2), u = clamp(tl / ent, 0, 1), fim = clamp((k.end - t) / Math.min(.2, d / 3), 0, 1);
   let cx = W / 2 + (k.x || 0) * W, cy = H / 2 + (k.y || 0) * H, al = k.op ?? 1, s = 1;
   if (k.anim === 'fade') al *= Math.min(u, fim); if (k.anim === 'sobe') { al *= Math.min(u, fim); cy += (1 - saida(u)) * tam * 1.3; }
@@ -145,10 +150,10 @@ function desenharTexto(x, W, H, k, t) {
   const v = k.anim === 'palavras' ? clamp(tl / (d * .8), 0, 1) : clamp(tl / d, 0, 1), letras = k.anim === 'digita' ? Math.floor(clamp(tl / Math.min(d * .7, tot * .06), 0, 1) * tot) : 1e9;
   const y0 = -M.h / 2 + lh / 2, xl = l => k.align === 'left' ? -M.w / 2 : k.align === 'right' ? M.w / 2 - l.w : -l.w / 2;
   if (k.bg) { const px = tam * .32, py = tam * .1; x.fillStyle = k.bgColor || '#000'; x.save(); x.globalAlpha *= k.bgOp ?? 1; linhas.forEach((l, i) => { if (!l.p.length) return; x.beginPath(); x.roundRect(xl(l) - px, y0 + i * lh - lh / 2 - py, l.w + px * 2, lh + py * 2, tam * (k.bgR ?? .2)); x.fill(); }); x.restore(); }
-  x.lineJoin = 'round'; let cont = 0;
+  x.lineJoin = 'round'; let cont = 0; const reais = k.pt?.length === n ? k.pt : null; // tempo real de cada palavra, quando veio da legenda automática
   linhas.forEach((l, i) => l.p.forEach(p => {
-    if (k.anim === 'palavras' && p.t0 > v) return; let txt = p.s; const falta = letras - cont; cont += p.s.length + 2; if (falta <= 0) return; if (falta < txt.length) txt = txt.slice(0, falta);
-    const X = xl(l) + p.x, Y = y0 + i * lh, on = k.anim === 'karaoke' && v >= p.t0 && v < p.t1;
+    if (k.anim === 'palavras' && (reais ? tl < reais[p.i][0] - .03 : p.t0 > v)) return; let txt = p.s; const falta = letras - cont; cont += p.s.length + 2; if (falta <= 0) return; if (falta < txt.length) txt = txt.slice(0, falta);
+    const X = xl(l) + p.x, Y = y0 + i * lh, on = k.anim === 'karaoke' && (reais ? tl >= reais[p.i][0] - .03 && (tl < (reais[p.i + 1]?.[0] ?? 1e9) - .03) : v >= p.t0 && v < p.t1);
     if (k.shadow) { x.shadowColor = `rgba(0,0,0,${.75 * k.shadow})`; x.shadowBlur = tam * .18; x.shadowOffsetY = tam * .05; }
     if (k.stroke) { x.strokeStyle = k.strokeColor || '#000'; x.lineWidth = tam * k.stroke * .3; x.strokeText(txt, X, Y); x.shadowColor = 'transparent'; }
     x.fillStyle = on || (k.hiWords || '').toLowerCase().split(/[ ,]+/).includes(p.s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')) && k.hiWords ? k.hi || '#ffe600' : k.color || '#fff'; x.fillText(txt, X, Y); x.shadowColor = 'transparent';
