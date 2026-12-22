@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Editor que copia edição</title>
+<meta name="claude:search" content="Editor de vídeo em português que roda no navegador. A pessoa coloca um vídeo modelo, o editor descobre cortes, transições, zoom, cores, textos e batida, e aplica essa edição nos vídeos brutos dela. Tem linha do tempo, textos, legendas, áudio, filtros, fundo verde e exportação em MP4. Tela escura com prévia e linha do tempo, parecido com CapCut ou Premiere.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17191b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header id="topo">
+  <h1>Editor de vídeo</h1>
+  <input id="nome" aria-label="Nome do projeto" maxlength="60" value="Meu vídeo">
+  <button id="bDesf" class="nu" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" data-ic="desfazer"></button>
+  <button id="bRef" class="nu" title="Refazer (Ctrl+Y)" aria-label="Refazer" data-ic="refazer"></button>
+  <select id="formato" aria-label="Formato do vídeo"><option value="9:16">9:16 Reels</option><option value="4:5">4:5 Feed</option><option value="1:1">1:1 Quadrado</option><option value="16:9">16:9 YouTube</option></select>
+  <button id="bProj" class="nu" title="Projetos" aria-label="Projetos" data-ic="projeto"></button>
+  <button id="bExp" class="forte" data-ic="exportar"><span>Exportar</span></button>
+</header>
+<main>
+  <section id="painel" aria-label="Ferramentas">
+    <nav id="abas" role="tablist"></nav>
+    <div id="conteudo"></div>
+  </section>
+  <section id="palco" aria-label="Prévia">
+    <div id="area"><canvas id="tela" width="540" height="960"></canvas><div id="vazio"></div></div>
+    <div id="transporte">
+      <button id="bIni" class="nu" title="Voltar ao início" aria-label="Voltar ao início" data-ic="inicio"></button>
+      <button id="bPlay" title="Reproduzir (espaço)" aria-label="Reproduzir" data-ic="play"></button>
+      <span id="relogio">0:00.0 / 0:00.0</span>
+    </div>
+  </section>
+  <aside id="lateral" aria-label="Ajustes do item"></aside>
+</main>
+<section id="tempo" aria-label="Linha do tempo">
+  <div id="barra"></div>
+  <div id="rolo" tabindex="0" aria-label="Linha do tempo"><div id="linha"></div></div>
+</section>
+<div id="aviso" role="status" aria-live="polite"></div>
+<input type="file" id="arqMidia" accept="video/*,image/*,audio/*,.mkv,.mov" multiple hidden>
+<input type="file" id="arqModelo" accept="video/*,.mkv,.mov" hidden>
+<input type="file" id="arqSRT" accept=".srt,.vtt,text/plain" hidden>
+<script src="vendor/mediabunny.js"></script>
+<script src="js/base.js"></script>
+<script src="js/render.js"></script>
+<script src="js/analise.js"></script>
+<script src="js/modelos.js"></script>
+<script src="js/estado.js"></script>
+<script src="js/previa.js"></script>
+<script src="js/exportar.js"></script>
+<script src="js/ia.js"></script>
+<script src="js/interface.js"></script>
+</body>
+</html>
