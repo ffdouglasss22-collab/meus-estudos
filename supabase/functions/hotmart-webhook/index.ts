@@ -7,6 +7,19 @@
 // =========================================================
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
+// Chave de administrador do projeto (o Supabase coloca sozinho nas funções).
+// Funciona com o sistema antigo (service_role) e com o novo (sb_secret_...).
+function chaveDeAdministrador(): string {
+  const antiga = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (antiga) return antiga;
+  try {
+    const novas = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
+    const primeira = novas.default || Object.values(novas)[0];
+    if (primeira) return String(primeira);
+  } catch (_) { /* sem chaves novas */ }
+  throw new Error('Chave de administrador não encontrada');
+}
+
 const LIBERAM = ['PURCHASE_APPROVED', 'PURCHASE_COMPLETE'];
 const BLOQUEIAM = ['PURCHASE_REFUNDED', 'PURCHASE_CHARGEBACK', 'PURCHASE_CANCELED', 'PURCHASE_PROTEST'];
 
@@ -29,7 +42,7 @@ Deno.serve(async (pedido) => {
   if (produtoEsperado && String(dados.product?.id || '') !== produtoEsperado) return new Response('outro produto');
   if (!email || (!LIBERAM.includes(evento) && !BLOQUEIAM.includes(evento))) return new Response('ignorado');
 
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, chaveDeAdministrador());
   const ativo = LIBERAM.includes(evento);
   const linha: any = {
     email,

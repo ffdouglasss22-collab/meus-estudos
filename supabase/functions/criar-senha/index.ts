@@ -5,6 +5,19 @@
 // =========================================================
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
+// Chave de administrador do projeto (o Supabase coloca sozinho nas funções).
+// Funciona com o sistema antigo (service_role) e com o novo (sb_secret_...).
+function chaveDeAdministrador(): string {
+  const antiga = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (antiga) return antiga;
+  try {
+    const novas = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
+    const primeira = novas.default || Object.values(novas)[0];
+    if (primeira) return String(primeira);
+  } catch (_) { /* sem chaves novas */ }
+  throw new Error('Chave de administrador não encontrada');
+}
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -37,7 +50,7 @@ async function atender(pedido: Request) {
   if (!email || !codigo) return responder(400, { erro: 'Preencha o e-mail e o código da transação.' });
   if (senha.length < 6) return responder(400, { erro: 'A senha precisa ter pelo menos 6 caracteres.' });
 
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, chaveDeAdministrador());
 
   const { data: acesso } = await supabase.from('acessos')
     .select('email, ativo, transacao, usuario_id').eq('email', email).maybeSingle();
