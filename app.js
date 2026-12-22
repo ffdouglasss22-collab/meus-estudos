@@ -118,6 +118,7 @@ function carregarDados() {
 function salvarDados() {
   try { localStorage.setItem(CHAVE_DADOS, JSON.stringify(dados)); }
   catch (erro) { mostrarAviso('Não foi possível salvar'); }
+  if (typeof window.aoSalvarDados === 'function') window.aoSalvarDados(); // sincronização com a nuvem (acesso.js)
 }
 
 // O cronômetro fica salvo separado, para continuar mesmo se a página recarregar
@@ -627,12 +628,16 @@ function diasDesdeUltimoBackup() {
 
 // O backup é recomendado quando há dados seus (não de exemplo) e faz tempo que não salva
 function precisaDeBackup() {
-  if (!temAlgumDado() || dados.exemplo) return false;
+  if (!temAlgumDado() || dados.exemplo || window.estudosNaNuvem) return false; // com login, a nuvem já guarda tudo
   const dias = diasDesdeUltimoBackup();
   return dias === null || dias >= DIAS_PARA_LEMBRAR_BACKUP;
 }
 
 function desenharAjustes() {
+  const textoBackup = buscar('#texto-explica-backup');
+  if (textoBackup) textoBackup.textContent = window.estudosNaNuvem
+    ? 'Seus estudos já ficam salvos na sua conta. Se quiser, também pode guardar uma cópia em arquivo.'
+    : 'Seus dados ficam salvos só neste aparelho. Faça um backup de vez em quando e guarde o arquivo (no Google Drive, no e-mail ou no computador). Com ele você recupera tudo ou passa para outro aparelho.';
   const texto = buscar('#texto-ultimo-backup');
   const dias = diasDesdeUltimoBackup();
   if (dias === null) texto.textContent = 'Você ainda não fez nenhum backup.';
@@ -783,7 +788,7 @@ async function instalarApp() {
    Quando sai uma versão nova, o service worker baixa ela em segundo plano e
    o app mostra "Nova versão disponível — Atualizar". Ao tocar, troca na hora.
    IMPORTANTE: ao lançar uma versão, aumente este número, a VERSAO do sw.js e o ?v= no index.html. */
-const VERSAO_DO_APP = 11;
+const VERSAO_DO_APP = 12;
 let registroDoServiceWorker = null;
 let atualizacaoPronta = false;
 let pediuParaAtualizar = false;

@@ -763,3 +763,8 @@ html.com-login body { overflow: hidden; }
 .girando { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--cor-borda); border-top-color: var(--primaria); animation: girar .8s linear infinite; }
 @keyframes girar { to { transform: rotate(360deg); } }
 #conteudo-login a.botao { text-decoration: none; }
+
+/* Sincronização (Ajustes → Sua conta) */
+.situacao-nuvem { font-size: .9rem; color: var(--cor-texto-suave); margin: 4px 0 12px; }
+.linha-botoes-conta { display: flex; gap: 8px; flex-wrap: wrap; }
+.linha-botoes-conta .botao { flex: 1 1 140px; }

@@ -45,11 +45,14 @@
   }
 
   /* ---------- Abre o app ---------- */
-  function liberar(email) {
+  function liberar(email, usuarioId) {
     tela.hidden = true;
     document.documentElement.classList.remove('com-login');
+    emailAtual = email;
     desenharContaNosAjustes(email);
+    if (usuarioId) sincronizar.iniciar(usuarioId);
   }
+  let emailAtual = '';
 
   /* ---------- As telas do login ---------- */
   const botaoComprar = () => config.linkDeCompra
@@ -133,14 +136,14 @@
       if (error) throw error;
       if (data && data.ativo) {
         guardarConferencia(email);
-        return liberar(email);
+        return liberar(email, sessao.user.id);
       }
       localStorage.removeItem(CHAVE_ACESSO);
       return mostrarSemAcesso(email);
     } catch (erro) {
       // Não deu para conferir (sem internet): vale a última conferência deste aparelho
       const recente = conferenciaRecente();
-      if (recente && recente.email === email) return liberar(email);
+      if (recente && recente.email === email) return liberar(email, sessao.user.id);
       return mostrarSemInternet();
     }
   }
@@ -186,6 +189,7 @@
   }
 
   async function sair() {
+    await sincronizar.aoSair();
     try { await cliente.auth.signOut(); } catch (erro) { /* sem internet: apaga o login deste aparelho mesmo assim */ }
     localStorage.removeItem(CHAVE_ACESSO);
     localStorage.removeItem('meus-estudos-login');
@@ -202,7 +206,11 @@
     area.closest('.secao-ajuste').hidden = false;
     area.innerHTML = `
       <p class="dica">Você está usando o app com <b>${proteger(email)}</b>.</p>
-      <button type="button" class="botao botao-suave largura-total" data-login="sair">Sair da conta</button>`;
+      <p class="situacao-nuvem" id="situacao-nuvem">${proteger(sincronizar.textoDaSituacao())}</p>
+      <div class="linha-botoes-conta">
+        <button type="button" class="botao botao-suave" data-login="sincronizar">Sincronizar agora</button>
+        <button type="button" class="botao botao-suave" data-login="sair">Sair da conta</button>
+      </div>`;
   }
 
   document.addEventListener('click', evento => {
@@ -213,6 +221,7 @@
     if (acao === 'entrar') mostrarEntrar('', (corpo.querySelector('[name=email]') || {}).value || '');
     if (acao === 'sair') sair();
     if (acao === 'tentar') conferirAcesso();
+    if (acao === 'sincronizar') sincronizar.agora(true);
   });
 
   // Ao voltar para o app depois de um tempo, confere de novo (pega reembolsos)
@@ -223,6 +232,222 @@
       conferirAcesso();
     }
   });
+
+
+  /* =========================================================
+     SINCRONIZAÇÃO ENTRE APARELHOS
+     ---------------------------------------------------------
+     Os estudos ficam salvos no aparelho (funciona sem internet)
+     e uma cópia vai para a nuvem, na tabela "progresso" (uma
+     linha por pessoa). Ao abrir em outro aparelho, o app puxa
+     a cópia mais nova. Se dois aparelhos mudaram coisas ao mesmo
+     tempo sem internet, os dois lados são juntados.
+     ========================================================= */
+  const sincronizar = (function () {
+    const CHAVE_SYNC = 'meus-estudos-sync';
+    const LISTAS = ['materias', 'sessoes', 'tarefas', 'modulos', 'questoes', 'simulados'];
+    let usuario = null;      // id da pessoa logada
+    let situacao = 'parado'; // parado | enviando | ok | pendente | erro
+    let temporizador = null;
+    let ocupado = null;      // promessa da sincronização em andamento
+    let aplicandoDaNuvem = false;
+
+    function lerEstado() {
+      try { return JSON.parse(localStorage.getItem(CHAVE_SYNC)) || {}; } catch (erro) { return {}; }
+    }
+    function guardarEstado(estado) { localStorage.setItem(CHAVE_SYNC, JSON.stringify(estado)); }
+
+    const temConteudo = d => d && LISTAS.some(lista => (d[lista] || []).length) || !!(d && d.prova);
+    const contar = d => `${(d.materias || []).length} matérias e ${(d.sessoes || []).length} sessões`;
+
+    // Junta duas versões: itens com o mesmo id ficam com a versão do lado mais novo
+    function juntar(local, nuvem, localEhMaisNovo) {
+      const novo = localEhMaisNovo ? local : nuvem;
+      const velho = localEhMaisNovo ? nuvem : local;
+      const resultado = { ...velho, ...novo };
+      LISTAS.forEach(lista => {
+        const porId = new Map();
+        (velho[lista] || []).forEach(item => porId.set(item.id, item));
+        (novo[lista] || []).forEach(item => {
+          const antigo = porId.get(item.id);
+          if (lista === 'materias' && antigo) {
+            const topicos = new Map();
+            (antigo.topicos || []).forEach(t => topicos.set(t.id, t));
+            (item.topicos || []).forEach(t => topicos.set(t.id, t));
+            porId.set(item.id, { ...item, topicos: [...topicos.values()] });
+          } else porId.set(item.id, item);
+        });
+        resultado[lista] = [...porId.values()];
+      });
+      resultado.exemplo = false;
+      return normalizarDados(resultado);
+    }
+
+    function mudarSituacao(nova) {
+      situacao = nova;
+      const campo = document.getElementById('situacao-nuvem');
+      if (campo) campo.textContent = textoDaSituacao();
+    }
+    function textoDaSituacao() {
+      if (!usuario) return '';
+      if (situacao === 'enviando') return 'Sincronizando…';
+      if (situacao === 'ok') return '✓ Seus estudos estão salvos na nuvem e sincronizados entre seus aparelhos.';
+      if (situacao === 'pendente') return 'Sem internet: as mudanças ficam neste aparelho e vão para a nuvem quando a conexão voltar.';
+      if (situacao === 'erro') return 'Não foi possível sincronizar agora. O app tenta de novo sozinho.';
+      return 'Seus estudos são sincronizados entre seus aparelhos.';
+    }
+
+    // Troca os dados da tela pelos que vieram da nuvem
+    function aplicar(novosDados) {
+      aplicandoDaNuvem = true;
+      dados = normalizarDados(novosDados);
+      salvarDados();
+      aplicandoDaNuvem = false;
+      atualizarTudo();
+    }
+
+    async function buscarNaNuvem() {
+      const { data, error } = await cliente.from('progresso').select('dados, atualizado_em').eq('usuario_id', usuario).maybeSingle();
+      if (error) throw error;
+      return data;
+    }
+
+    async function enviar(estado) {
+      if (dados.exemplo) return true; // os dados de exemplo nunca vão para a nuvem
+      const copia = JSON.parse(JSON.stringify(dados));
+      const marca = lerEstado().alteradoEm || 0;
+      // Se algo mudou enquanto enviava, continua pendente para ir na próxima
+      const aindaPendente = () => (lerEstado().alteradoEm || 0) > marca;
+      if (estado.versaoNuvem) {
+        const { data, error } = await cliente.from('progresso').update({ dados: copia })
+          .eq('usuario_id', usuario).eq('atualizado_em', estado.versaoNuvem).select('atualizado_em');
+        if (error) throw error;
+        if (!data || !data.length) return false; // outro aparelho mudou antes: precisa juntar
+        guardarEstado({ usuario, versaoNuvem: data[0].atualizado_em, pendente: aindaPendente(), alteradoEm: lerEstado().alteradoEm });
+        return true;
+      }
+      const { data, error } = await cliente.from('progresso').insert({ usuario_id: usuario, dados: copia }).select('atualizado_em').single();
+      if (error) { if (error.code === '23505') return false; throw error; }
+      guardarEstado({ usuario, versaoNuvem: data.atualizado_em, pendente: aindaPendente(), alteradoEm: lerEstado().alteradoEm });
+      return true;
+    }
+
+    // Compara este aparelho com a nuvem e deixa os dois iguais
+    async function rodar() {
+      for (let tentativa = 0; tentativa < 3; tentativa++) {
+        let estado = lerEstado();
+        const nuvem = await buscarNaNuvem();
+        const outraConta = estado.usuario !== usuario;
+        const localVale = temConteudo(dados) && !dados.exemplo;
+
+        if (!nuvem) {
+          if (!localVale) { guardarEstado({ usuario, versaoNuvem: null, pendente: false }); return; }
+          estado = { usuario, versaoNuvem: null, pendente: true, alteradoEm: estado.alteradoEm || Date.now() };
+          if (await enviar(estado)) return; else continue;
+        }
+
+        if (outraConta) {
+          // Primeira vez desta conta neste aparelho
+          if (localVale && temConteudo(nuvem.dados)) {
+            aplicar(juntar(dados, nuvem.dados, false));
+            mostrarAviso('Juntamos os estudos deste aparelho com os da sua conta ✓');
+          } else if (localVale) {
+            aplicar(dados);
+          } else {
+            aplicar(nuvem.dados);
+          }
+          estado = { usuario, versaoNuvem: nuvem.atualizado_em, pendente: localVale, alteradoEm: Date.now() };
+          guardarEstado(estado);
+          if (!localVale) return;
+          if (await enviar(estado)) return; else continue;
+        }
+
+        if (nuvem.atualizado_em === estado.versaoNuvem) {
+          if (!estado.pendente) return;
+          if (await enviar(estado)) return; else continue;
+        }
+
+        // A nuvem tem uma versão mais nova (mudou em outro aparelho)
+        if (estado.pendente && localVale) {
+          const localEhMaisNovo = (estado.alteradoEm || 0) > Date.parse(nuvem.atualizado_em);
+          aplicar(juntar(dados, nuvem.dados, localEhMaisNovo));
+          estado = { usuario, versaoNuvem: nuvem.atualizado_em, pendente: true, alteradoEm: estado.alteradoEm };
+          guardarEstado(estado);
+          if (await enviar(estado)) return; else continue;
+        }
+        aplicar(nuvem.dados);
+        guardarEstado({ usuario, versaoNuvem: nuvem.atualizado_em, pendente: false });
+        return;
+      }
+    }
+
+    function agora(avisar) {
+      if (!usuario) return Promise.resolve();
+      if (ocupado) return ocupado;
+      clearTimeout(temporizador);
+      if (!navigator.onLine) { mudarSituacao(lerEstado().pendente ? 'pendente' : 'ok'); return Promise.resolve(); }
+      mudarSituacao('enviando');
+      ocupado = rodar()
+        .then(() => {
+          const pendente = lerEstado().pendente;
+          mudarSituacao(pendente ? 'enviando' : 'ok');
+          if (pendente) temporizador = setTimeout(() => agora(false), 2000); // mudou algo durante o envio
+          else if (avisar) mostrarAviso('Sincronizado ✓');
+        })
+        .catch(erro => { console.warn('Sincronização:', erro); mudarSituacao(navigator.onLine ? 'erro' : 'pendente'); })
+        .finally(() => { ocupado = null; });
+      return ocupado;
+    }
+
+    // Chamado pelo app toda vez que algo é salvo
+    window.aoSalvarDados = function () {
+      if (aplicandoDaNuvem) return;
+      const estado = lerEstado();
+      if (usuario && estado.usuario && estado.usuario !== usuario) return; // ainda vai juntar na primeira sincronização
+      guardarEstado({ ...estado, pendente: !dados.exemplo, alteradoEm: Date.now() });
+      if (!usuario) return;
+      clearTimeout(temporizador);
+      temporizador = setTimeout(() => agora(false), 2000);
+    };
+
+    function iniciar(id) {
+      usuario = id;
+      window.estudosNaNuvem = true;
+      if (typeof atualizarBotoesDoTopo === 'function') atualizarBotoesDoTopo();
+      agora(false);
+    }
+
+    // Ao sair: manda o que falta e tira os estudos deste aparelho (eles ficam na conta)
+    async function aoSair() {
+      if (!usuario) return;
+      try { await agora(false); } catch (erro) { /* segue */ }
+      const estado = lerEstado();
+      if (!estado.pendente) {
+        localStorage.removeItem(CHAVE_SYNC);
+        aplicandoDaNuvem = true;
+        dados = criarDadosVazios();
+        salvarDados();
+        aplicandoDaNuvem = false;
+        atualizarTudo();
+      }
+      usuario = null;
+      situacao = 'parado';
+      window.estudosNaNuvem = false;
+    }
+
+    // Volta a internet: envia o que ficou pendente. Volta para o app: puxa novidades.
+    window.addEventListener('online', () => agora(false));
+    let ultimaPuxada = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && usuario && Date.now() - ultimaPuxada > 15000) {
+        ultimaPuxada = Date.now();
+        agora(false);
+      }
+    });
+    setInterval(() => { if (usuario && document.visibilityState === 'visible') agora(false); }, 60000);
+
+    return { iniciar, agora, aoSair, textoDaSituacao };
+  })();
 
   conferirAcesso();
 })();

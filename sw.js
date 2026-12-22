@@ -8,7 +8,7 @@
    app.js e o ?v= do style.css e app.js no index.html.
    O app mostra "Nova versão disponível — Atualizar".
    ========================================================= */
-const VERSAO = 'meus-estudos-v11';
+const VERSAO = 'meus-estudos-v12';
 
 const ARQUIVOS_DO_APP = [
   './',
