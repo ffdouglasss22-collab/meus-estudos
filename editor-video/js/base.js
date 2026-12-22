@@ -22,7 +22,7 @@ function el(tag, props, ...filhos) {
     else if (k in e && k !== 'list') e[k] = v;
     else e.setAttribute(k, v);
   }
-  for (const f of filhos.flat()) if (f != null && f !== false) e.append(f);
+  for (const f of filhos.flat(Infinity)) if (f != null && f !== false) e.append(f);
   return e;
 }
 const ICONES = {
