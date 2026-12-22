@@ -30,7 +30,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 
@@ -725,6 +725,10 @@
         </div>
       </section>
 
+      <section class="secao-ajuste" hidden>
+        <h3><svg class="icone" aria-hidden="true"><use href="#i-escudo"/></svg> Sua conta</h3>
+        <div id="area-conta"></div>
+      </section>
       <section class="secao-ajuste">
         <h3><svg class="icone" aria-hidden="true"><use href="#i-escudo"/></svg> Backup dos seus dados</h3>
         <p class="dica">Seus dados ficam salvos só neste aparelho. Faça um backup de vez em quando e guarde o arquivo
@@ -781,6 +785,17 @@
     <button type="button" class="botao-fechar-barra" data-acao="fechar-barra-atualizacao" aria-label="Agora não">✕</button>
   </div>
 
-  <script src="app.js?v=9"></script>
+  <!-- Tela de login (só aparece quando o login está ligado no config.js) -->
+  <div id="tela-login" class="tela-login" hidden>
+    <div class="caixa-login">
+      <h1 class="marca marca-login"><span class="marca-icone"><svg class="icone" aria-hidden="true"><use href="#i-logo"/></svg></span> Meus Estudos</h1>
+      <div id="conteudo-login"></div>
+    </div>
+  </div>
+
+  <script src="config.js?v=10"></script>
+  <script src="vendor/supabase.js?v=10"></script>
+  <script src="app.js?v=10"></script>
+  <script src="acesso.js?v=10"></script>
 </body>
 </html>

@@ -783,7 +783,7 @@ async function instalarApp() {
    Quando sai uma versão nova, o service worker baixa ela em segundo plano e
    o app mostra "Nova versão disponível — Atualizar". Ao tocar, troca na hora.
    IMPORTANTE: ao lançar uma versão, aumente este número, a VERSAO do sw.js e o ?v= no index.html. */
-const VERSAO_DO_APP = 9;
+const VERSAO_DO_APP = 10;
 let registroDoServiceWorker = null;
 let atualizacaoPronta = false;
 let pediuParaAtualizar = false;

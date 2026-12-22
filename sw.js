@@ -4,17 +4,20 @@
    Nas próximas, abre na hora pelo que está guardado.
 
    IMPORTANTE: quando lançar uma atualização do app, mude o
-   número da VERSAO abaixo (v9 → v10), o VERSAO_DO_APP no
+   número da VERSAO abaixo (v10 → v11), o VERSAO_DO_APP no
    app.js e o ?v= do style.css e app.js no index.html.
    O app mostra "Nova versão disponível — Atualizar".
    ========================================================= */
-const VERSAO = 'meus-estudos-v9';
+const VERSAO = 'meus-estudos-v10';
 
 const ARQUIVOS_DO_APP = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './acesso.js',
+  './config.js',
+  './vendor/supabase.js',
   './manifest.webmanifest',
   './fontes/fontes.css',
   './fontes/inter-latin.woff2',

@@ -743,3 +743,23 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .6; }
 .previa-materia-texto small b { color: var(--alerta); font-weight: 600; }
 .previa-materia-texto em { font-style: normal; font-size: .8rem; color: var(--cor-texto-suave); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .linha-edital-topo span { white-space: nowrap; }
+
+/* ---------- Login (só quem comprou) ---------- */
+html.com-login body { overflow: hidden; }
+.tela-login { position: fixed; inset: 0; z-index: 1000; background: var(--cor-fundo); overflow-y: auto;
+  display: flex; align-items: flex-start; justify-content: center; padding: max(48px, 8vh) 18px 40px; }
+.tela-login[hidden] { display: none; }
+.caixa-login { width: 100%; max-width: 400px; }
+.marca-login { justify-content: center; margin-bottom: 26px; font-size: 1.6rem; }
+#conteudo-login { background: var(--cor-cartao); border: 1px solid var(--cor-borda); border-radius: var(--raio); box-shadow: var(--sombra);
+  padding: 26px 22px; display: grid; gap: 12px; }
+#conteudo-login h1 { font-family: "Fraunces", Georgia, serif; font-size: 1.5rem; font-weight: 600; margin: 0; }
+#conteudo-login .dica { margin: 0; }
+.form-login { display: grid; gap: 4px; margin-top: 4px; }
+.form-login .botao-principal { margin-top: 8px; }
+#conteudo-login > .botao-link { justify-self: center; padding: 8px; }
+.carregando-login { display: grid; justify-items: center; gap: 14px; padding: 26px 0; color: var(--cor-texto-suave); }
+.carregando-login p { margin: 0; }
+.girando { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--cor-borda); border-top-color: var(--primaria); animation: girar .8s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+#conteudo-login a.botao { text-decoration: none; }
