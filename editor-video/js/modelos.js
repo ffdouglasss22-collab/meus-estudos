@@ -25,6 +25,12 @@ function estiloDoPlano(s, tpl, op, m) {
   if (op.trans && s.trans.type !== 'corte') o.trans = { ...s.trans }; if (op.cor) { if (tpl.cor) o.match = { ...copia(tpl.cor), k: op.forca ?? .65 }; if (tpl.filtro) o.grade = { ...FILTROS[tpl.filtro] }; }
   return o;
 }
+/* Textos do modelo que valem um lugar para escrever. Os que já têm palavras ficam sempre. Entre os só detectados, saem os que parecem
+   interface ou marca d'água (parados quase o vídeo todo, nas bordas ou miúdos), os relâmpagos e os que se sobrepõem: fica o maior. */
+function textosUteis(tpl) {
+  const l = tpl.textos || [], cheio = l.filter(t => t.text), r = []; const cand = l.filter(t => !t.text && t.end - t.start >= .5 && Math.abs(t.y) < .42 && t.alt >= .016 && !(tpl.dur > 5 && t.end - t.start > tpl.dur * .7 && (t.alt < .04 || Math.abs(t.y) > .33))).sort((a, b) => b.alt * b.alt * Math.min(3, b.end - b.start) - a.alt * a.alt * Math.min(3, a.end - a.start));
+  for (const t of cand) if (r.length < 8 && ![...cheio, ...r].some(o => t.start < o.end - .1 && t.end > o.start + .1)) r.push(t); return [...cheio, ...r].sort((a, b) => a.start - b.start);
+}
 /* op: {ritmo,trans,zoom,cor,textos,musica,formato,barras, modo:'montagem'|'fala', ordem:'seguida'|'intercalada', sil:bool, somBruto:bool, mus:id|null, forca} */
 async function montarComModelo(p, tpl, brutos, op, prog) {
   p = copia(p); const main = []; if (op.formato) { const r = tpl.w / tpl.h, f = Object.entries(FORMATOS).sort((a, b) => Math.abs(Math.log(a[1][0] / a[1][1] / r)) - Math.abs(Math.log(b[1][0] / b[1][1] / r)))[0]; p.formato = f[0]; }
@@ -48,7 +54,7 @@ async function montarComModelo(p, tpl, brutos, op, prog) {
   }
   p.main = main; const tot = main.reduce((s, c) => s + durClip(c), 0);
   p.bars = op.barras && tpl.bars ? { ...tpl.bars } : null;
-  p.text = p.text.filter(t => !t.doModelo); if (op.textos) for (const t of tpl.textos || []) { if (t.start > tot - .2) continue; p.text.push(novoTexto({ start: t.start, end: Math.min(t.end, tot), text: t.text || 'Escreva aqui', x: t.x, y: t.y, color: t.color, size: clamp(t.alt * 100 * 1.12 / Math.min(1, (tpl.w / tpl.h) * 1.6), 2, 16), font: t.font || 'Montserrat', anim: t.anim || 'pop', upper: !!t.upper, bg: !!t.bg, bgColor: t.bg || '#000000', stroke: t.bg ? 0 : .5, doModelo: true, vazio: !t.text })); }
+  p.text = p.text.filter(t => !t.doModelo); if (op.textos) for (const t of textosUteis(tpl)) { if (t.start > tot - .2) continue; p.text.push(novoTexto({ start: t.start, end: Math.min(t.end, tot), text: t.text || 'Escreva aqui', x: t.x, y: t.y, color: t.color, size: clamp(t.alt * 100 * 1.12 / Math.min(1, (tpl.w / tpl.h) * 1.6), 2, 16), font: t.font || 'Montserrat', anim: t.anim || 'pop', upper: !!t.upper, bg: !!t.bg, bgColor: t.bg || '#000000', stroke: t.bg ? 0 : .5, doModelo: true, vazio: !t.text })); }
   p.audio = p.audio.filter(a => !a.doModelo); if (mus) p.audio.push({ id: uid(), mid: mus.id, start: 0, in: 0, out: Math.min(mus.dur, tot), speed: 1, vol: op.somBruto ? .35 : 1, fadeIn: 0, fadeOut: tot < mus.dur ? .6 : .2, duck: !!op.somBruto, doModelo: true });
   return p;
 }

@@ -24,7 +24,7 @@ async function carregarAAC() { // codificador de reserva, para navegadores sem A
   try { if (!window.MediabunnyAacEncoder) await new Promise((r, j) => document.head.append(el('script', { src: 'vendor/mediabunny-aac-encoder.js', onload: r, onerror: j }))); MediabunnyAacEncoder.registerAacEncoder(); return await MB().canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 160000 }); } catch (e) { console.warn('AAC', e); return false; }
 }
 async function exportar({ alt, fps, qual }, prog) {
-  const p = copia(P), tot = durTotal(p), [bw, bh] = tamanho(), e = alt / Math.min(bw, bh), W = Math.round(bw * e / 2) * 2, H = Math.round(bh * e / 2) * 2, N = Math.max(1, Math.round(tot * fps)); if (tot <= 0) throw new Error('O projeto está vazio.');
+  const p = copia(P); p.text = p.text.filter(t => !t.vazio); const tot = durTotal(p), [bw, bh] = tamanho(), e = alt / Math.min(bw, bh), W = Math.round(bw * e / 2) * 2, H = Math.round(bh * e / 2) * 2, N = Math.max(1, Math.round(tot * fps)); if (tot <= 0) throw new Error('O projeto está vazio.');
   if (!window.VideoEncoder) throw new Error('Este navegador não exporta vídeo. Use o Chrome, o Edge ou o Safari atualizado.');
   await document.fonts.ready; await Promise.all(p.text.map(t => document.fonts.load(`${pesoFonte(t.font)} 40px "${t.font}"`, t.text).catch(() => { })));
   const taxa = Math.round(W * H * fps * ({ alta: .14, media: .085, leve: .045 }[qual])), cod = await MB().getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: W, height: H, bitrate: taxa, frameRate: fps }); if (!cod) throw new Error('Este aparelho não consegue gravar nesse tamanho. Tente uma resolução menor.');
